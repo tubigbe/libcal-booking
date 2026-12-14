@@ -1,0 +1,234 @@
+{
+  "_note": "真实响应裁剪：36 个槽 / 3 个 itemId，含跨午夜末槽与 className 不可用槽",
+  "slots": [
+    {
+      "start": "2026-12-01 19:30:00",
+      "end": "2026-12-01 19:45:00",
+      "itemId": 178276,
+      "checksum": "9e95b02572cd24f450e2e817069ea86f"
+    },
+    {
+      "start": "2026-12-01 19:45:00",
+      "end": "2026-12-01 20:00:00",
+      "itemId": 178276,
+      "checksum": "0df1ce456741c20be11228c1ad3d1d52"
+    },
+    {
+      "start": "2026-12-01 20:00:00",
+      "end": "2026-12-01 20:15:00",
+      "itemId": 178276,
+      "checksum": "9ce2e8deb5e5a6820987e83111c5ac6a"
+    },
+    {
+      "start": "2026-12-01 20:15:00",
+      "end": "2026-12-01 20:30:00",
+      "itemId": 178276,
+      "checksum": "88d1a1009f82d0b5c21f0b75532794c5"
+    },
+    {
+      "start": "2026-12-01 20:30:00",
+      "end": "2026-12-01 20:45:00",
+      "itemId": 178276,
+      "checksum": "fc63f60d5f2e987d1148dfd2ef67c8de"
+    },
+    {
+      "start": "2026-12-01 20:45:00",
+      "end": "2026-12-01 21:00:00",
+      "itemId": 178276,
+      "checksum": "d674e1b2983d57e41494482018d5d557"
+    },
+    {
+      "start": "2026-12-01 21:00:00",
+      "end": "2026-12-01 21:15:00",
+      "itemId": 178276,
+      "checksum": "026c8c7431b0ac2916bac0a73ffb3d78"
+    },
+    {
+      "start": "2026-12-01 21:15:00",
+      "end": "2026-12-01 21:30:00",
+      "itemId": 178276,
+      "checksum": "a2104deb1e1719ef9cdda948502890ab"
+    },
+    {
+      "start": "2026-12-01 21:30:00",
+      "end": "2026-12-01 21:45:00",
+      "itemId": 178276,
+      "checksum": "398f946be91b7301736d28614c53ad6b"
+    },
+    {
+      "start": "2026-12-01 21:45:00",
+      "end": "2026-12-01 22:00:00",
+      "itemId": 178276,
+      "checksum": "2e7bd25a2bf70b99585c7e0d0460c9df"
+    },
+    {
+      "start": "2026-12-01 22:00:00",
+      "end": "2026-12-01 22:15:00",
+      "itemId": 178276,
+      "checksum": "10855029e4a743eca15927097fd139ae"
+    },
+    {
+      "start": "2026-12-01 22:15:00",
+      "end": "2026-12-01 22:30:00",
+      "itemId": 178276,
+      "checksum": "9767d1085b08b090637e4817dd2f1ef2"
+    },
+    {
+      "start": "2026-12-01 22:30:00",
+      "end": "2026-12-01 22:45:00",
+      "itemId": 178276,
+      "checksum": "eaee1b433b3c8534d09365f6481a7e0f"
+    },
+    {
+      "start": "2026-12-01 22:45:00",
+      "end": "2026-12-01 23:00:00",
+      "itemId": 178276,
+      "checksum": "879da86966d3e450a2c6535dec94d196"
+    },
+    {
+      "start": "2026-12-01 23:00:00",
+      "end": "2026-12-01 23:15:00",
+      "itemId": 178276,
+      "checksum": "8f85a39bfe242021cca089d4a6980483"
+    },
+    {
+      "start": "2026-12-01 23:15:00",
+      "end": "2026-12-01 23:30:00",
+      "itemId": 178276,
+      "checksum": "697cd9c00ee2a92d696a318395e02a68"
+    },
+    {
+      "start": "2026-12-01 23:30:00",
+      "end": "2026-12-01 23:45:00",
+      "itemId": 178276,
+      "checksum": "76b1a5fae624210c58a5bb972b6896ad"
+    },
+    {
+      "start": "2026-12-01 23:45:00",
+      "end": "2026-12-02 00:00:00",
+      "itemId": 178276,
+      "checksum": "81020418a0c7aac50fb42268ff09e3f1"
+    },
+    {
+      "start": "2026-12-01 19:30:00",
+      "end": "2026-12-01 19:45:00",
+      "itemId": 161211,
+      "checksum": "e19cfa7cc17456a21f953787eae7b4c2",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 19:45:00",
+      "end": "2026-12-01 20:00:00",
+      "itemId": 161211,
+      "checksum": "35d2cb316b83888710127f59e9d3f3bd",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 20:00:00",
+      "end": "2026-12-01 20:15:00",
+      "itemId": 161211,
+      "checksum": "a5fd71af2d4b07976164600942b8aa91",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 20:15:00",
+      "end": "2026-12-01 20:30:00",
+      "itemId": 161211,
+      "checksum": "7483f99ed963df3c891f3fa97dced3f8",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 20:30:00",
+      "end": "2026-12-01 20:45:00",
+      "itemId": 161211,
+      "checksum": "ac37aa740d68255be5dc8e3abe5a7cf9",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 20:45:00",
+      "end": "2026-12-01 21:00:00",
+      "itemId": 161211,
+      "checksum": "40d6a087d0e3e644be96cef4ee175fde",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 21:00:00",
+      "end": "2026-12-01 21:15:00",
+      "itemId": 161211,
+      "checksum": "a4a0a27c58d4efae478e5df64976f4db",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 21:15:00",
+      "end": "2026-12-01 21:30:00",
+      "itemId": 161211,
+      "checksum": "6ed564b1ee231f731c5b90b96cfc9554",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 21:30:00",
+      "end": "2026-12-01 21:45:00",
+      "itemId": 161211,
+      "checksum": "26990f5fcdfddd0fdd5e48a647efdeda",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 21:45:00",
+      "end": "2026-12-01 22:00:00",
+      "itemId": 161211,
+      "checksum": "2de9c6d04ffe1132edbca0da04149d11",
+      "className": "s-lc-eq-checkout"
+    },
+    {
+      "start": "2026-12-01 22:00:00",
+      "end": "2026-12-01 22:15:00",
+      "itemId": 161211,
+      "checksum": "d9c28dfb0fab93198e12c9ec4cc03635"
+    },
+    {
+      "start": "2026-12-01 22:15:00",
+      "end": "2026-12-01 22:30:00",
+      "itemId": 161211,
+      "checksum": "c88421036641d46ba6e64d851c649742"
+    },
+    {
+      "start": "2026-12-01 22:30:00",
+      "end": "2026-12-01 22:45:00",
+      "itemId": 161211,
+      "checksum": "062739d362681cb929892e65b29eea15"
+    },
+    {
+      "start": "2026-12-01 22:45:00",
+      "end": "2026-12-01 23:00:00",
+      "itemId": 161211,
+      "checksum": "a3cd670f295c37f7b83a51de327f2f01"
+    },
+    {
+      "start": "2026-12-01 23:00:00",
+      "end": "2026-12-01 23:15:00",
+      "itemId": 161211,
+      "checksum": "6ee9029587e9fcb97d4b7d839365d14f"
+    },
+    {
+      "start": "2026-12-01 23:15:00",
+      "end": "2026-12-01 23:30:00",
+      "itemId": 161211,
+      "checksum": "3b7dd6f0af5b337d6f2fb8e142e3f89f"
+    },
+    {
+      "start": "2026-12-01 23:30:00",
+      "end": "2026-12-01 23:45:00",
+      "itemId": 161211,
+      "checksum": "8a30af7eca140f023010bc33f420037a"
+    },
+    {
+      "start": "2026-12-01 23:45:00",
+      "end": "2026-12-02 00:00:00",
+      "itemId": 161211,
+      "checksum": "21fc87612a4203847dc583b278838394"
+    }
+  ],
+  "bookings": [],
+  "isPreCreatedBooking": false,
+  "windowEnd": false
+}

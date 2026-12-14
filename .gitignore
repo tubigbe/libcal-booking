@@ -1,0 +1,13 @@
+*.bak*
+*.log
+*.tmp
+node_modules/
+preferences.json
+bookings.jsonl
+runs.jsonl
+bookings.lock
+.task-*.xml
+profile/
+.env
+.env.*
+!.env.example

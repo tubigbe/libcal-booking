@@ -1,0 +1,21 @@
+name: Offline tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run offline regression tests
+        run: node --test test/libcal-space.test.mjs test/libcal-booking.test.mjs
