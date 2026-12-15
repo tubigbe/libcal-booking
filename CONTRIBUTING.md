@@ -7,7 +7,7 @@ This directory is its own Git repository. It is **not** the D:\deepseek_harness 
 | Account | Role | Remote permission |
 |---|---|---|
 | **tubigbe** | Repository owner, main maintainer, final reviewer/release owner | Admin on `tubigbe/libcal-booking` |
-| **Mar's GitHub account** (exact handle must be confirmed before invitation) | Collaborator, feature owner and reviewer | **Write**; no Admin unless explicitly agreed later |
+| **keziamarche** (Mar's GitHub account) | Collaborator, feature owner and reviewer | **Write**; no Admin unless explicitly agreed later |
 
 Only tubigbe creates/changes the repository, edits collaborators or publishes release tags. Mar accepts the invitation on her own account and pushes branches directly to the same `origin`. Both authenticate separately with their own GitHub login or SSH key. Never share a PAT, cookie, password or one person's commit identity; if both work on one Windows PC, use separate clones and credential contexts. Commit email should be each account's GitHub noreply address.
 
@@ -33,4 +33,4 @@ Cross-review: tubigbe reviews and merges Mar's PRs; Mar reviews tubigbe's write-
 
 ## Current bootstrap state
 
-The code and local initial commit are prepared by tubigbe. Creating the remote, inviting Mar and pushing require GitHub authentication; no authenticated `gh` CLI or remote is configured on this machine. The cloud repository does not exist until those account-owner actions are completed.
+The private repository [tubigbe/libcal-booking](https://github.com/tubigbe/libcal-booking) now exists on `main`, was initialized by tubigbe, and its offline-tests workflow passed on the initial commit. tubigbe invited `keziamarche` with **Write** permission on 2026-12-15; the invitation is pending until Mar accepts it in her GitHub account. On this Windows machine the GitHub CLI is the WSL install `/home/chenyoo/.local/bin/gh`; the dual-account helper `~/.git-acc/git-acc.sh` maps `chen` to `tubigbe` and `gu` to `keziamarche`, so Windows shells should use that helper rather than looking only at the Windows PATH.
