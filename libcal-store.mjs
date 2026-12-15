@@ -6,8 +6,10 @@ import {
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { DEFAULT_WEIGHTS, normalizeWeights } from './libcal-rank.mjs';
 
-export const STATE_VERSION = 1;
+export const STATE_VERSION = 2;
+const OLD_DEFAULT_LOCATIONS = ['pr', 'marjorie', 'walton'];
 export const POLICY = Object.freeze({
   verifiedOn: '2026-12-14',
   source: 'https://www.ncl.ac.uk/library/visiting-the-library/philip-robinson-library/book-a-study-space/',
@@ -35,7 +37,8 @@ export function getStateDir() {
 export function defaultPrefs() {
   return {
     version: STATE_VERSION,
-    defaults: { locations: ['pr', 'marjorie', 'walton'], kind: 'room', capacity: 'any' },
+    defaults: { locations: ['pr'], kind: 'room', capacity: 'any' },
+    weights: { ...DEFAULT_WEIGHTS },
     favorites: [],
     rules: [],
   };
@@ -57,9 +60,20 @@ export function loadPrefs(dir = getStateDir()) {
   catch (err) { throw new StoreError('state', `Cannot read preferences: ${err.message}`); }
   const base = defaultPrefs();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new StoreError('state', 'preferences.json is not an object');
+  const savedDefaults = { ...(raw.defaults ?? {}) };
+  if (Number(raw.version ?? 1) < 2 && Array.isArray(savedDefaults.locations)
+      && savedDefaults.locations.length === OLD_DEFAULT_LOCATIONS.length
+      && savedDefaults.locations.every((loc, i) => loc === OLD_DEFAULT_LOCATIONS[i])) {
+    // Version 1 showed all three libraries by default. Only that untouched default is migrated.
+    savedDefaults.locations = [...base.defaults.locations];
+  }
+  let weights;
+  try { weights = normalizeWeights(raw.weights ?? base.weights); }
+  catch (err) { throw new StoreError('state', `Invalid saved formula weights: ${err.message}`); }
   return {
     version: STATE_VERSION,
-    defaults: { ...base.defaults, ...(raw.defaults ?? {}) },
+    defaults: { ...base.defaults, ...savedDefaults },
+    weights,
     favorites: Array.isArray(raw.favorites) ? raw.favorites : [],
     rules: Array.isArray(raw.rules) ? raw.rules : [],
   };

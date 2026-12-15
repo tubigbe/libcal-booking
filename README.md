@@ -2,7 +2,7 @@
 
 A small command-line tool for booking study rooms at Newcastle University libraries.
 
-You just type when you want a room. It checks what's free, puts your favorite rooms at the top when they fit, and books whichever one you pick. You can also use it to book the same slot across several days, or let it run on a timer.
+You just type when you want a room. It checks what's free at Philip Robinson by default, puts your favorite rooms at the top when they fit, and books whichever one you pick. You can also use it to book the same slot across several days, or let it run on a timer.
 
 ## Install
 
@@ -47,7 +47,7 @@ Just run the entry point:
 
 Pick Book. It asks for a date and a time range. Leave the date blank if you mean today. For the times, something like 10:00 to 12:00 works.
 
-Then it prints a list of rooms. Type the row number of a FULL room, like 1, and it goes ahead and books it. Other little things you can type there:
+Then it prints a list of rooms. Type the row number of a [FULL] room, like 1, and it goes ahead and books it. Other little things you can type there:
 
 - f 3 saves row 3 as a favorite.
 - r 2 removes saved favorite number 2.
@@ -60,8 +60,8 @@ You can also skip the menu and pass things straight in:
 # See what's free tomorrow from 10:00 to 12:00
 .\libcal.cmd book --date tomorrow --from 10:00 --to 12:00
 
-# Same thing, just Philip Robinson and the up-to-6-people rooms. --explain shows the score bits.
-.\libcal.cmd book --date 2026-12-18 --from 14:00 --to 16:00 --location pr --capacity 6 --explain
+# Same thing, just the up-to-6-people rooms. Philip Robinson is already the default.
+.\libcal.cmd book --date 2026-12-18 --from 14:00 --to 16:00 --capacity 6
 
 # You've seen the list and want row 1. This actually books it.
 .\libcal.cmd book --date tomorrow --from 10:00 --to 12:00 --select 1
@@ -70,15 +70,15 @@ You can also skip the menu and pass things straight in:
 .\libcal.cmd book --date tomorrow --from 10:00 --to 12:00 --select 1 --dry-run
 ```
 
-Only FULL rows cover your whole time range. The others are just there to show what's close. The script won't quietly shorten your booking or move it somewhere else.
+Every row starts with [FULL] or [PARTIAL]. [FULL] covers your whole time range. [PARTIAL] does not cover the whole range, but it still scores above zero. Anything with a score of zero is left out of the list. Only [FULL] rooms can actually be booked. The script won't quietly shorten your booking or move it somewhere else. Scores only decide the order; they are not printed in the list.
 
-By default it looks at group study rooms in all three libraries. You can change what it searches by default:
+By default it only looks at Philip Robinson (PR). If you want another library, say so with --location. You can also change the saved default:
 
 ```powershell
 .\libcal.cmd setup --locations pr,marjorie,walton --kind room --capacity any
 ```
 
-For a single seat, add --kind seat to book.
+For example, --location marjorie or --location walton checks just that library. --location pr,walton checks both. --location all checks all three. For a single seat, add --kind seat to book.
 
 ### Favorites
 
@@ -92,12 +92,35 @@ The easy way to add a favorite is to type f and the row number while looking at 
 
 A favorite is tied to the library, type (room or seat) and room id. If the room gets renamed, the favorite still points to the same room.
 
+### Change the ranking weights
+
+Rooms that are not [FULL] are sorted by a simple score. Right now the score has three weights:
+
+```text
+score = longest * (L/D) + total * (O/D) + near * P
+```
+
+- L is the longest continuous free block inside your time range, in minutes.
+- O is all the free time inside your time range added together, in minutes.
+- D is the length of your time range, in minutes.
+- P is how close the nearest free block is to your range, from 0 to 1. Free time inside your range gives P = 1.
+
+The defaults are longest = 0.7, total = 0.2 and near = 0.1. You can look at them or change them:
+
+```powershell
+.\libcal.cmd formula                         # show the current weights
+.\libcal.cmd formula set 0.8 0.2 0          # longest, total, near (in that order)
+.\libcal.cmd formula reset                  # go back to 0.7 0.2 0.1
+```
+
+Weights must be numbers at least 0, and at least one must be above 0. If you type something bad, the old weights stay. These weights only change how non-full rooms are ordered and whether they make the cut. [FULL] rooms always come first: fitting favorites in your saved order, then other full rooms. A non-full room needs a score above 0 to appear. Scores are only for sorting, so you won't see them in the room list.
+
 ### Book several days at once
 
 Use series when you want the same room or time slot on more than one day.
 
 ```powershell
-# Weekdays from Dec 15 to 19, 10:00-12:00. Try FULL rooms 1 and 3 from the first list, in that order.
+# Weekdays from Dec 15 to 19, 10:00-12:00. Try [FULL] rooms 1 and 3 from the first list, in that order.
 .\libcal.cmd series --dates 2026-12-15..2026-12-19 --weekdays mon-fri --from 10:00 --to 12:00 --rooms 1,3
 
 # Next 5 days starting today, 14:00-16:00, only rooms in your favorites that fit
@@ -132,6 +155,7 @@ A few notes on the flags:
 - --time 07:00 --days mon-fri means every weekday at 07:00. Want a one-off instead? Use something like --at 2026-12-20T07:00.
 - --offsets 14-14 means book the day 14 days after the run. --offsets 7-14 checks days 7 through 14 after it. You can also list fixed dates with --dates 2026-12-20..2026-12-24.
 - --rooms-favorites tells it to use your saved favorites, in your favorite order. It won't fall back to some random room you didn't save.
+- Rules use your favorites in the default library, which is PR unless you changed it or added --location. For example, --location walton builds a rule from your Walton favorites.
 - Run auto add with no flags if you want it to walk you through it.
 
 When a rule is on, Windows Task Scheduler runs it in the background. You don't have to keep a terminal open, and there's no daemon sitting around. Times are London local time.
@@ -162,27 +186,30 @@ If you booked something yourself on the library website and it eats into your da
 
 The uni's current rules are 15 minutes to 4 hours per booking, up to 2 bookings and 8 hours total per day, and up to 14 days ahead. If the website is stricter, the website wins.
 
-Need a reminder of the commands? Try .\libcal.cmd help, .\libcal.cmd help auto, or .\libcal.cmd book --help.
+Need a reminder of the commands? Try .\libcal.cmd help, .\libcal.cmd help formula, .\libcal.cmd help auto, or .\libcal.cmd book --help.
 
 ## What it actually looks like
 
-You give it a time range. The terminal puts the rooms you can actually book right now at the top. Fitting favorites come first in your saved order. Other rooms that fit come next. Rooms that don't fit go underneath, clearly marked as just showing what's nearby.
+You give it a time range. By default it only shows Philip Robinson. You get one flat list, one room per line. Each line starts with [FULL] or [PARTIAL]. A saved favorite gets [FAV] after that. There are no section headers, no room ID numbers, and no scores.
+
+FULL rooms come first: fitting favorites in your saved order, then other full rooms. Next come PARTIAL rooms, sorted by the score from your current weights. If a room's score is 0, it is not shown at all. Only [FULL] rows can be booked.
 
 Something like this (shortened example):
 
 ```text
-Newcastle University Library | 2026-12-15 | 10:00-12:00
-FULL MATCHES - bookable for the whole interval (3)
-    1 [FAV][FULL] Philip Robinson Library | Level 3 SR332 (#15833) | free 08:30-22:00
-    2 [FULL] Philip Robinson Library | Level 3 SR333 (#10998) | free 08:30-22:00
-    3 [FULL] Philip Robinson Library | Level 4 SR425 (#11020) | free 08:30-22:00
+Philip Robinson Library | 2026-12-15 | 20:00-22:00
 
-NOT A FULL MATCH - information only; cannot book the whole time here (2)
-    4 [PARTIAL] Philip Robinson Library | Level 3 SR334 (#10980) | usable 60/120m continuous, 60m total inside request | score 0.5500
-    5 [OUTSIDE] Philip Robinson Library | Level 3 SR331 (#10999) | no overlap; nearest free block gap 30m | score 0.0750
+  1 [FULL]    Philip Robinson Library | Level 3 SR324 | free 19:00-22:00
+  2 [FULL]    Philip Robinson Library | Level 3 SR331 | free 19:30-22:00
+  3 [FULL]    Philip Robinson Library | Level 3 SR333 | free 19:00-22:00
+  4 [FULL]    Philip Robinson Library | Level 3 SR334 | free 19:00-22:00
+  5 [FULL]    Philip Robinson Library | Level 4 SR432 | free 19:00-22:00
+  6 [PARTIAL] Philip Robinson Library | Level 4 SR425 | free 21:00-22:00
 ```
 
-You pick a FULL row, it checks the room is still free, and then it books it. You don't have to sit there and confirm a second time. When the official confirmation page shows up, the terminal prints:
+Room 6 only has free time from 21:00 to 22:00, so it is PARTIAL and cannot be booked for the whole 20:00-22:00 slot. Rooms with no free time that day, or a score of 0, do not appear. If one of these rooms were a saved favorite, it would have [FAV] after [FULL] or [PARTIAL], like this: 1 [FULL]    [FAV] Philip Robinson Library | ...
+
+You pick a [FULL] row, it checks the room is still free, and then it books it. You don't have to sit there and confirm a second time. When the official confirmation page shows up, the terminal prints:
 
 ```text
 BOOKING CONFIRMED

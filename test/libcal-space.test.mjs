@@ -1,4 +1,4 @@
-// SCRIPT: REUSABLE | 用途: libcal-space.mjs 离线回归（不联网，全走 fixtures） | 怎么跑: node --test test/ | 何时重跑: 改脚本后、LibCal 改版后
+// SCRIPT: REUSABLE | Purpose: offline regression tests for libcal-space.mjs (no network, fixtures only) | Use: node --test test/ | Rerun: after changing the script or when LibCal changes
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,39 +28,39 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name) => readFileSync(join(here, "fixtures", name), "utf8");
 const fixtureJson = (name) => JSON.parse(fixture(name));
 
-// ---------------------------------------------------------------- 资源清单解析
+// ---------------------------------------------------------------- resource list parsing
 
-test("parseResources：座位条目用 seatId 作键，并还原 \\uXXXX 转义", () => {
+test("parseResources: seat entries use seatId as the key and decode unicode escapes", () => {
   const map = parseResources(fixture("resources-seat.html"));
-  assert.ok(map.size >= 2, `至少要解析出 2 条，实际 ${map.size}`);
+  assert.ok(map.size >= 2, `expected at least 2 entries, got ${map.size}`);
   const seat = map.get(178276);
-  assert.ok(seat, "178276 必须存在（键是 seatId，不是 eid 10968）");
+  assert.ok(seat, "178276 must exist (keyed by seatId, not eid 10968)");
   assert.equal(seat.name, "YourSpace SR157");
   assert.equal(seat.group, "Study rooms");
   assert.equal(seat.isSeat, true);
-  assert.equal(map.has(10968), false, "不能把 eid 当座位键");
+  assert.equal(map.has(10968), false, "eid must not be used as a seat key");
 });
 
-test("parseResources：房间条目用 eid 作键（双引号写法）", () => {
+test("parseResources: room entries use eid as the key (double-quoted form)", () => {
   const map = parseResources(fixture("resources-room.html"));
   assert.ok(map.size >= 2);
   const room = map.get(30878);
-  assert.ok(room, "30878 必须存在（房间键是 eid）");
+  assert.ok(room, "30878 must exist (room key is eid)");
   assert.match(room.name, /SR155B/);
   assert.equal(room.isSeat, false);
   assert.equal(typeof room.capacity, "number");
 });
 
-// ---------------------------------------------------------------- 窗口合并 / 裁剪
+// ---------------------------------------------------------------- merge and trim windows
 
-test("mergeWindows：相邻与重叠区间合并，断档保留", () => {
+test("mergeWindows: joins adjacent and overlapping ranges and keeps gaps", () => {
   assert.deepEqual(mergeWindows([[900, 930], [930, 960], [1000, 1030]]), [[900, 960], [1000, 1030]]);
-  assert.deepEqual(mergeWindows([[960, 990], [900, 960]]), [[900, 990]], "乱序输入也要合");
-  assert.deepEqual(mergeWindows([[900, 990], [920, 940]]), [[900, 990]], "被包含的区间不重复");
+  assert.deepEqual(mergeWindows([[960, 990], [900, 960]]), [[900, 990]], "unsorted input still merges");
+  assert.deepEqual(mergeWindows([[900, 990], [920, 940]]), [[900, 990]], "a contained range is not counted twice");
   assert.deepEqual(mergeWindows([]), []);
 });
 
-test("collectAvailability：className 非空 = 不可用，跨午夜末槽按 1440 收口", () => {
+test("collectAvailability: non-empty className means unavailable; a midnight-ending slot closes at 1440", () => {
   const slots = [
     { start: "2026-12-01 23:00:00", end: "2026-12-01 23:45:00", itemId: 1 },
     { start: "2026-12-01 23:45:00", end: "2026-12-02 00:00:00", itemId: 1 },
@@ -68,17 +68,17 @@ test("collectAvailability：className 非空 = 不可用，跨午夜末槽按 14
     { start: "2026-12-02 09:00:00", end: "2026-12-02 09:15:00", itemId: 2 },
   ];
   const av = collectAvailability(slots, "2026-12-01");
-  assert.deepEqual(av.get(1), [[1380, 1440]], "23:00-24:00 连成一段，且不含 className 槽");
-  assert.equal(av.has(2), false, "其他日期的槽不计入");
+  assert.deepEqual(av.get(1), [[1380, 1440]], "23:00-24:00 becomes one block and leaves out the className slot");
+  assert.equal(av.has(2), false, "slots from other dates are not counted");
 });
 
-test("ceilToSlot：已开始的槽不能订 → 向上取整到 15 分钟刻度", () => {
-  assert.equal(ceilToSlot(1157), 1170); // 19:17 → 19:30
-  assert.equal(ceilToSlot(1155), 1155); // 19:15 整点不变
+test("ceilToSlot: a started slot cannot be booked -> round up to the next 15-minute mark", () => {
+  assert.equal(ceilToSlot(1157), 1170); // 19:17 -> 19:30
+  assert.equal(ceilToSlot(1155), 1155); // 19:15 stays the same
   assert.equal(ceilToSlot(1440), 1440);
 });
 
-test("filterWindows：裁掉过去、按 from/to 截断、按最小时长过滤", () => {
+test("filterWindows: drops the past, clips to from/to and keeps only enough minutes", () => {
   const wins = [[1155, 1440]];
   assert.deepEqual(filterWindows(wins, { nowMinutes: 1170, minMinutes: 30 }), [
     { start: 1170, end: 1440, minutes: 270 },
@@ -86,16 +86,16 @@ test("filterWindows：裁掉过去、按 from/to 截断、按最小时长过滤"
   assert.deepEqual(filterWindows(wins, { nowMinutes: 0, from: 1200, to: 1260, minMinutes: 30 }), [
     { start: 1200, end: 1260, minutes: 60 },
   ]);
-  assert.deepEqual(filterWindows([[1425, 1440]], { minMinutes: 30 }), [], "15 分钟窗口默认被过滤");
+  assert.deepEqual(filterWindows([[1425, 1440]], { minMinutes: 30 }), [], "a 15-minute window is filtered out by the default minimum");
   assert.deepEqual(filterWindows([[1425, 1440]], { minMinutes: 15 }), [
     { start: 1425, end: 1440, minutes: 15 },
   ]);
-  assert.deepEqual(filterWindows([[1000, 1100]], { nowMinutes: 1200 }), [], "整段已过去");
+  assert.deepEqual(filterWindows([[1000, 1100]], { nowMinutes: 1200 }), [], "the whole range is in the past");
 });
 
-// ---------------------------------------------------------------- 日期 / 参数
+// ---------------------------------------------------------------- dates and arguments
 
-test("日期工具：addDays 跨月跨年、today/tomorrow、14 天窗口", () => {
+test("date helpers: addDays crosses months and years; today/tomorrow; 14-day window", () => {
   assert.equal(addDays("2026-11-30", 1), "2026-12-01");
   assert.equal(addDays("2026-12-31", 1), "2027-01-01");
   const now = new Date("2026-12-01T18:00:00Z");
@@ -107,14 +107,14 @@ test("日期工具：addDays 跨月跨年、today/tomorrow、14 天窗口", () =
   assert.throws(() => resolveDate("01/12/2026", now), LibCalError);
 });
 
-test("londonDate：跨零点按 Europe/London 判定", () => {
-  // 2026-12-01T23:30:00Z = London 23:30（冬令时 UTC+0）
+test("londonDate: date boundary follows Europe/London", () => {
+  // 2026-12-01T23:30:00Z = London 23:30 (winter, UTC+0)
   assert.equal(londonDate(new Date("2026-12-01T23:30:00Z")), "2026-12-01");
-  // 夏令时 2026-07-01T23:30:00Z = London 次日 00:30
+  // Summer time: 2026-07-01T23:30:00Z = London next day 00:30
   assert.equal(londonDate(new Date("2026-07-01T23:30:00Z")), "2026-07-02");
 });
 
-test("parseArgs：默认值、别名、错误输入", () => {
+test("parseArgs: defaults, aliases and bad input", () => {
   const d = parseArgs([]);
   assert.equal(d.command, "check");
   assert.equal(d.location, "pr");
@@ -137,7 +137,7 @@ test("parseArgs：默认值、别名、错误输入", () => {
   assert.throws(() => parseArgs(["delete"]), LibCalError);
 });
 
-test("resolveLocation：别名、lid、未知输入", () => {
+test("resolveLocation: aliases, lid and unknown input", () => {
   assert.equal(resolveLocation("pr").lid, 940);
   assert.equal(resolveLocation("philip").lid, 940);
   assert.equal(resolveLocation("marjorie").lid, 1378);
@@ -146,7 +146,7 @@ test("resolveLocation：别名、lid、未知输入", () => {
   assert.throws(() => resolveLocation("nope"), LibCalError);
 });
 
-// ---------------------------------------------------------------- 渲染
+// ---------------------------------------------------------------- rendering
 
 const makeResult = (over = {}) => ({
   location: { lid: 940, name: "Philip Robinson Library", short: "Philip Robinson Library" },
@@ -173,7 +173,7 @@ const makeResult = (over = {}) => ({
   ...over,
 });
 
-test("renderTable：English output, groups, windows, totals", () => {
+test("renderTable: English output, groups, windows, totals", () => {
   const text = renderTable(makeResult());
   assert.match(text, /Philip Robinson Library \| 2026-12-01 \(Tue\) \| Single seats/);
   assert.match(text, /\[Study rooms\] 2 available/);
@@ -184,12 +184,12 @@ test("renderTable：English output, groups, windows, totals", () => {
   assert.doesNotMatch(text, /[\u4e00-\u9fff]/, "no CJK characters in human output");
 });
 
-test("renderTable：empty result is explicit", () => {
+test("renderTable: empty result is explicit", () => {
   const text = renderTable(makeResult({ items: [], availableItems: 0 }));
   assert.match(text, /No space available in the selected window\./);
 });
 
-test("renderJson：schema stable and English", () => {
+test("renderJson: schema stable and English", () => {
   const data = JSON.parse(renderJson(makeResult()));
   assert.deepEqual(Object.keys(data), [
     "location", "date", "weekday", "kind", "capacity", "generatedAt",
@@ -200,43 +200,43 @@ test("renderJson：schema stable and English", () => {
   assert.equal(data.items[1].windows.length, 2);
 });
 
-// ---------------------------------------------------------------- 真响应回归
+// ---------------------------------------------------------------- real response regression
 
-test("真实网格 fixture：合并结果与可用性判定一致", () => {
+test("real grid fixture: merged ranges and availability match", () => {
   const grid = fixtureJson("grid-seat.json");
   const av = collectAvailability(grid.slots, "2026-12-01");
   assert.ok(av.size >= 1);
   for (const windows of av.values()) {
     for (const [start, end] of windows) {
-      assert.ok(end > start, `窗口必须正长度：${start}-${end}`);
-      assert.equal((end - start) % 15, 0, "窗口应是 15 分钟倍数");
+      assert.ok(end > start, `window must have a positive length: ${start}-${end}`);
+      assert.equal((end - start) % 15, 0, "window length should be a multiple of 15 minutes");
     }
   }
   const all = [...av.values()].flat();
-  assert.ok(all.some(([, end]) => end === 1440), "必须识别出跨午夜的 24:00 收口");
+  assert.ok(all.some(([, end]) => end === 1440), "must recognise the 24:00 close across midnight");
 });
 
-test("空窗口 fixture：windowEnd 标记但不崩", () => {
+test("empty window fixture: windowEnd flag is set but nothing crashes", () => {
   const grid = fixtureJson("grid-empty.json");
   const av = collectAvailability(grid.slots, "2026-12-01");
   assert.equal(av.size, 0);
   assert.equal(grid.windowEnd, true);
 });
 
-// ---------------------------------------------------------------- CLI 退出码（离线）
+// ---------------------------------------------------------------- CLI exit codes (offline)
 
-test("main：--help → 0", async () => {
+test("main: --help -> 0", async () => {
   assert.equal(await main(["--help"]), 0);
 });
 
-test("main：--version → 0", async () => {
+test("main: --version -> 0", async () => {
   assert.equal(await main(["--version"]), 0);
 });
 
-test("main：date outside the 14-day window → 5 (blocked before any request)", async () => {
+test("main: date outside the 14-day window -> 5 (blocked before any request)", async () => {
   assert.equal(await main(["--date", "2099-01-01"]), 5);
 });
 
-test("main：bad arguments → 1", async () => {
+test("main: bad arguments -> 1", async () => {
   assert.equal(await main(["--kind", "desk"]), 1);
 });

@@ -7,6 +7,27 @@
 
 export const MINUTES_PER_DAY = 1440;
 
+// How much each part of the ranking score matters. Keep these names stable so
+// more weights can be added later without rewriting saved preferences.
+export const DEFAULT_WEIGHTS = Object.freeze({ longest: 0.7, total: 0.2, near: 0.1 });
+
+export function normalizeWeights(weights = DEFAULT_WEIGHTS) {
+  const source = weights ?? DEFAULT_WEIGHTS;
+  const out = {};
+  for (const name of Object.keys(DEFAULT_WEIGHTS)) {
+    const raw = source[name];
+    const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new Error('Weights must be finite numbers greater than or equal to 0.');
+    }
+    out[name] = value;
+  }
+  if (out.longest + out.total + out.near <= 0) {
+    throw new Error('At least one weight must be greater than 0.');
+  }
+  return out;
+}
+
 export function parseClock(value, { allow24 = false } = {}) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim());
   if (!m) throw new Error(`Time must be HH:MM, got ${JSON.stringify(value)}`);
@@ -54,11 +75,12 @@ export function normalizeWindows(windows) {
 
 /**
  * Score how relevant a room is to a request it cannot fully satisfy.
- * S = .70*(L/D) + .20*(O/D) + .10*P
+ * S = longest*(L/D) + total*(O/D) + near*P
  * L longest contiguous overlap, O total overlap inside request, P proximity of nearest free block.
  */
-export function scoreWindows(windows, request, { nowMinutes = null } = {}) {
+export function scoreWindows(windows, request, { nowMinutes = null, weights = DEFAULT_WEIGHTS } = {}) {
   const { start, end, duration: D } = request;
+  const w = normalizeWeights(weights);
   const blocks = normalizeWindows(windows);
   const floor = nowMinutes ?? 0;
   const full = start >= floor && blocks.some(([s, e]) => s <= start && e >= end);
@@ -89,7 +111,7 @@ export function scoreWindows(windows, request, { nowMinutes = null } = {}) {
   }
   const l = L / D;
   const o = O / D;
-  const score = full ? 1 : 0.7 * l + 0.2 * o + 0.1 * P;
+  const score = full ? 1 : w.longest * l + w.total * o + w.near * P;
   return {
     full,
     score,
@@ -117,13 +139,14 @@ const localeOrder = (a, b) => {
  * Return every space exactly once: fully bookable first (favorites in saved order),
  * then non-matching spaces by relevance score descending. `index` is 1-based and stable.
  */
-export function rankSpaces({ spaces, favorites = [], request, nowMinutes = null }) {
+export function rankSpaces({ spaces, favorites = [], request, nowMinutes = null, weights = DEFAULT_WEIGHTS }) {
   const req = validateRequest(request);
+  const w = normalizeWeights(weights);
   const favoriteIndex = new Map();
   (favorites ?? []).forEach((f, i) => favoriteIndex.set(typeof f === 'string' ? f : f.key ?? spaceKey(f), i));
   const rows = (spaces ?? []).map((space) => {
     const key = space.key ?? spaceKey(space);
-    const metrics = scoreWindows(space.windows, req, { nowMinutes });
+    const metrics = scoreWindows(space.windows, req, { nowMinutes, weights: w });
     const favoriteRank = favoriteIndex.has(key) ? favoriteIndex.get(key) : Infinity;
     let kind;
     if (metrics.full) kind = 'full';

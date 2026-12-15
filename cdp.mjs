@@ -1,6 +1,6 @@
-// SCRIPT: REUSABLE | 用途: 零依赖 CDP 客户端（Edge 启动 + Runtime.evaluate），供 libcal-book.mjs 复用 | 怎么跑: import { launchEdge, connectTab } from './cdp.mjs' | 何时重跑: Edge 升级改了调试协议参数时
+// SCRIPT: REUSABLE | Purpose: tiny zero-dependency CDP client (launch Edge and run Runtime.evaluate) used by libcal-book.mjs | Use: import { launchEdge, connectTab } from './cdp.mjs' | Rerun: only if an Edge update changes the debug protocol flags
 /**
- * Minimal Chrome DevTools Protocol client — no npm dependencies.
+ * Minimal Chrome DevTools Protocol client - no npm dependencies.
  *
  * Why: LibCal booking needs a real authenticated browser session (NCL SAML SSO).
  * Node 24 ships a global WebSocket, so we can drive Edge directly.

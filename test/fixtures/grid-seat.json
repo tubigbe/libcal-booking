@@ -1,5 +1,5 @@
 {
-  "_note": "真实响应裁剪：36 个槽 / 3 个 itemId，含跨午夜末槽与 className 不可用槽",
+  "_note": "Trimmed from a real response: 36 slots / 3 itemIds, including a slot crossing midnight and slots unavailable because className is set",
   "slots": [
     {
       "start": "2026-12-01 19:30:00",

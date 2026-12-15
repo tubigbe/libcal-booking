@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   parseClock, formatClock, validateRequest, scoreWindows, rankSpaces, spaceKey, summarizeRanking,
+  DEFAULT_WEIGHTS, normalizeWeights,
 } from '../libcal-rank.mjs';
 import {
   POLICY, loadPrefs, savePrefs, addFavorite, removeFavorite, moveFavorite, readLedger, appendLedger,
@@ -18,7 +19,7 @@ import {
 import {
   parseWeekdays, parseDateRange, expandDateRange, expandTargetDates, makeRule, buildTaskXml, weekdayOf,
 } from '../libcal-auto.mjs';
-import { renderHelp, renderHome, renderResults, renderStatus, renderRules, renderFavorites } from '../libcal-ui.mjs';
+import { renderHelp, renderHome, renderResults, renderStatus, renderRules, renderFavorites, visibleRows, publicRows, renderFormula } from '../libcal-ui.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const entry = join(here, '..', 'libcal.mjs');
@@ -61,6 +62,27 @@ test('relevance formula rewards contiguous overlap, then total overlap, then pro
   assert.equal(full.score, 1);
 });
 
+test('custom L/O/P weights change the order, and invalid weights are rejected', () => {
+  const req = { start: 600, end: 720, duration: 120 };
+  const contiguous = scoreWindows([[600, 660]], req);
+  const fragmented = scoreWindows([[600, 640], [650, 690], [700, 720]], req);
+  assert.ok(contiguous.score > fragmented.score, 'default weights prefer the longer continuous block');
+  const onlyTotal = scoreWindows([[600, 640], [650, 690], [700, 720]], req, { weights: { longest: 0, total: 1, near: 0 } });
+  assert.ok(onlyTotal.score > scoreWindows([[600, 660]], req, { weights: { longest: 0, total: 1, near: 0 } }).score);
+  const longRoom = space(31, 'Long Block', [[600, 660]]);
+  const spreadRoom = space(32, 'Spread Out', [[600, 640], [650, 690], [700, 720]]);
+  const byLongest = rankSpaces({ spaces: [spreadRoom, longRoom], request: { start: '10:00', end: '12:00' }, weights: { longest: 1, total: 0, near: 0 } });
+  assert.deepEqual(byLongest.map((x) => x.space.name), ['Long Block', 'Spread Out']);
+  const byTotal = rankSpaces({ spaces: [longRoom, spreadRoom], request: { start: '10:00', end: '12:00' }, weights: { longest: 0, total: 1, near: 0 } });
+  assert.deepEqual(byTotal.map((x) => x.space.name), ['Spread Out', 'Long Block']);
+  assert.deepEqual(DEFAULT_WEIGHTS, { longest: 0.7, total: 0.2, near: 0.1 });
+  assert.deepEqual(normalizeWeights({ longest: '0.8', total: '0.2', near: '0' }), { longest: 0.8, total: 0.2, near: 0 });
+  assert.throws(() => normalizeWeights({ longest: -0.1, total: 0.2, near: 0.1 }), /greater than or equal to 0/);
+  assert.throws(() => normalizeWeights({ longest: NaN, total: 0.2, near: 0.1 }), /finite numbers/);
+  assert.throws(() => normalizeWeights({ longest: 0, total: 0, near: 0 }), /At least one weight/);
+  assert.throws(() => normalizeWeights({ longest: 1, total: 0.2 }), /finite numbers/);
+});
+
 test('ranking puts full favorites first in saved order, then other full rooms, then scores every remaining room', () => {
   const favLate = space(1, 'Zeta Favorite', [[600, 720]]);
   const favEarly = space(2, 'Alpha Favorite', [[600, 720]]);
@@ -96,12 +118,14 @@ test('favorite status only breaks ties among equally relevant unsatisfied rooms;
   assert.equal(past[0].kind, 'partial');
 });
 
-test('preferences keep ordered identity-based favorites across reload and reject invalid moves', () => {
+test('preferences keep favorites and weights across reload and reject invalid moves', () => {
   const dir = temp();
   try {
     let prefs = loadPrefs(dir);
-    assert.equal(prefs.version, 1);
-    assert.deepEqual(prefs.defaults.locations, ['pr', 'marjorie', 'walton']);
+    assert.equal(prefs.version, 2);
+    assert.deepEqual(prefs.defaults.locations, ['pr']);
+    assert.deepEqual(prefs.weights, { longest: 0.7, total: 0.2, near: 0.1 });
+    prefs.weights = { longest: 0.8, total: 0.2, near: 0 };
     let added = addFavorite(prefs, space(5, 'First name', [])); prefs = added.prefs;
     assert.equal(added.added, true);
     added = addFavorite(prefs, space(6, 'Other room', [])); prefs = added.prefs;
@@ -112,12 +136,30 @@ test('preferences keep ordered identity-based favorites across reload and reject
     savePrefs(prefs, dir);
     prefs = loadPrefs(dir);
     assert.deepEqual(prefs.favorites.map((f) => f.id), [5, 6]);
+    assert.deepEqual(prefs.weights, { longest: 0.8, total: 0.2, near: 0 });
     prefs = moveFavorite(prefs, 1, 0);
     assert.deepEqual(prefs.favorites.map((f) => f.id), [6, 5]);
     assert.throws(() => moveFavorite(prefs, 5, 0), StoreError);
     prefs = removeFavorite(prefs, 0).prefs;
     assert.deepEqual(prefs.favorites.map((f) => f.id), [5]);
     assert.ok(readFileSync(join(dir, 'preferences.json'), 'utf8').includes('Renamed room'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('old default locations migrate to PR only, while deliberate old locations stay', () => {
+  const dir = temp();
+  try {
+    writeFileSync(join(dir, 'preferences.json'), JSON.stringify({ version: 1, defaults: { locations: ['pr', 'marjorie', 'walton'], kind: 'room', capacity: 'any' }, favorites: [], rules: [] }));
+    let prefs = loadPrefs(dir);
+    assert.deepEqual(prefs.defaults.locations, ['pr']);
+    assert.equal(prefs.version, 2);
+    assert.deepEqual(prefs.weights, { longest: 0.7, total: 0.2, near: 0.1 });
+    writeFileSync(join(dir, 'preferences.json'), JSON.stringify({ version: 1, defaults: { locations: ['marjorie', 'walton'], kind: 'room', capacity: 'any' }, favorites: [], rules: [] }));
+    prefs = loadPrefs(dir);
+    assert.deepEqual(prefs.defaults.locations, ['marjorie', 'walton']);
+    writeFileSync(join(dir, 'preferences.json'), JSON.stringify({ version: 2, defaults: { locations: ['pr', 'marjorie', 'walton'], kind: 'room', capacity: 'any' }, weights: { longest: 0.7, total: 0.2, near: 0.1 }, favorites: [], rules: [] }));
+    prefs = loadPrefs(dir);
+    assert.deepEqual(prefs.defaults.locations, ['pr', 'marjorie', 'walton'], 'v2 choices are never migrated again');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -217,23 +259,62 @@ test('scheduled task XML is pure, local-time based and includes only one exact i
   assert.match(after, /<Monday \/><Friday \/>/);
 });
 
-test('UI starts with a full-match section, marks favorites, and help is an English quick start', () => {
+test('ranking UI is one flat list with status first, no scores or ids, and hides zero-score rooms', () => {
   const fav = space(1, 'Fav Fit', [[600, 720]]);
   const other = space(2, 'Other Fit', [[600, 720]]);
   const partial = space(3, 'Part', [[600, 660]]);
-  const rows = rankSpaces({ spaces: [other, partial, fav], favorites: [spaceKey(fav)], request: { start: '10:00', end: '12:00' } });
-  const text = renderResults(rows, { date: '2026-12-15', start: 600, end: 720, startText: '10:00', endText: '12:00' }, { explain: true });
-  assert.ok(text.indexOf('FULL MATCHES') < text.indexOf('NOT A FULL MATCH'));
-  assert.match(text, /1 \[FAV\]\[FULL\] .*Fav Fit/);
-  assert.match(text, /2 \[FULL\] .*Other Fit/);
-  assert.match(text, /3 \[PARTIAL\] .*Part/);
-  assert.match(text, /S = \.70\*0\.500/);
-  assert.doesNotMatch(text, /[\u4e00-\u9fff]/, 'user-facing terminal output is English');
+  const adjacent = space(4, 'Adjacent', [[720, 780]]);
+  const none = space(5, 'Nothing All Day', []);
+  const far = space(6, 'Too Far Away', [[840, 900]]);
+  const rows = rankSpaces({ spaces: [other, none, far, adjacent, partial, fav], favorites: [spaceKey(fav)], request: { start: '10:00', end: '12:00' } });
+  assert.equal(rows.length, 6, 'the pure ranker still scores the full inventory internally');
+  const req = { date: '2026-12-15', start: 600, end: 720, startText: '10:00', endText: '12:00' };
+  const text = renderResults(rows, req);
+  const lines = text.split('\n');
+  assert.equal(lines[0], 'Philip Robinson Library | 2026-12-15 | 10:00-12:00');
+  assert.equal(lines[1], '');
+  assert.equal(lines.length, 6, 'header, blank line, four visible rooms');
+  assert.match(lines[2], /^  1 \[FULL\]\s+\[FAV\] Philip Robinson Library \| Fav Fit \| free 10:00-12:00$/);
+  assert.match(lines[3], /^  2 \[FULL\]\s+Philip Robinson Library \| Other Fit \| free 10:00-12:00$/);
+  assert.match(lines[4], /^  3 \[PARTIAL\] .*\| Part \| free 10:00-11:00$/);
+  assert.match(lines[5], /^  4 \[PARTIAL\] .*\| Adjacent \| free 12:00-13:00$/);
+  assert.ok(!text.includes('Nothing All Day'), 'zero score room without availability is hidden');
+  assert.ok(!text.includes('Too Far Away'), 'zero proximity room is hidden');
+  assert.ok(!text.includes('FULL MATCHES') && !text.includes('NOT A FULL MATCH'));
+  assert.ok(!text.includes('score') && !text.includes('usable') && !text.includes('nearest'));
+  assert.doesNotMatch(text, /#\d+/);
+  assert.doesNotMatch(text, /\[OUTSIDE\]|\[NONE\]/);
+  assert.doesNotMatch(text, /[^\x00-\x7F]/, 'terminal output is plain ASCII English');
+  assert.equal(visibleRows(rows).length, 4);
+  const pub = publicRows(rows);
+  assert.equal(pub.length, 4);
+  assert.deepEqual(Object.keys(pub[0]), ['index', 'favorite', 'status', 'location', 'name', 'windows']);
+  assert.equal(pub[0].status, 'FULL');
+  assert.equal(pub[2].status, 'PARTIAL');
+  assert.deepEqual(pub[2].windows, ['10:00-11:00']);
+  const strict = rankSpaces({ spaces: [other, none, far, adjacent, partial, fav], favorites: [spaceKey(fav)], request: { start: '10:00', end: '12:00' }, weights: { longest: 1, total: 0, near: 0 } });
+  assert.deepEqual(visibleRows(strict).map((x) => x.space.name), ['Fav Fit', 'Other Fit', 'Part'], 'with no P weight, outside-only rooms score 0 and disappear');
+  assert.match(renderResults(strict, req), /\[PARTIAL\][^\n]*\| Part \|/);
+  assert.ok(!renderResults(strict, req).includes('Adjacent'));
+  const noRooms = renderResults(rankSpaces({ spaces: [none, far], request: { start: '10:00', end: '12:00' } }), req);
+  assert.match(noRooms, /No rooms to show\./);
+  const second = space(7, 'Second Venue', [[600, 720]], { location: 1629, locationName: 'Walton Library' });
+  const less = renderResults(rankSpaces({ spaces: [second], request: { start: '10:00', end: '12:00' } }), req, { locationLabel: 'Walton Library' });
+  assert.match(less, /^Walton Library \|/);
+});
+
+test('English help and home menu expose formula control, and formula display has no room scores', () => {
   const help = renderHelp('');
-  for (const phrase of ['quick start', 'First time', 'libcal login', 'f 2', 'series', 'auto add']) assert.ok(help.includes(phrase), phrase);
+  for (const phrase of ['quick start', 'First time', 'libcal login', 'f 2', 'formula', 'series', 'auto add']) assert.ok(help.includes(phrase), phrase);
+  assert.ok(!help.includes('--explain'));
   assert.match(renderHelp('auto'), /--offsets 14-14/);
-  assert.match(renderHome(), /Login[\s\S]*Book[\s\S]*Help/);
+  assert.match(renderHelp('formula'), /libcal formula set 0\.7 0\.2 0\.1/);
+  assert.match(renderHome(), /Login[\s\S]*Book[\s\S]*Formula[\s\S]*Help/);
   assert.match(renderFavorites([]), /No favorites yet/);
+  const weights = renderFormula({ longest: 0.8, total: 0.2, near: 0 });
+  assert.match(weights, /longest free block.*0\.8/);
+  assert.match(weights, /score > 0/);
+  assert.doesNotMatch(weights, /[^\x00-\x7F]/);
   const status = renderStatus({ favorites: [{}], rules: [], reservations: [{ attemptId: 'auto-abc', state: 'needs_review', date: '2026-12-15', start: '10:00', end: '12:00', name: 'SR331' }], runs: [] });
   assert.match(status, /NEEDS ATTENTION/);
   assert.match(status, /libcal resolve auto-abc confirmed\|not_booked/);
@@ -248,7 +329,7 @@ test('single CLI entry: help/version/status/setup work offline and use only the 
   const dir = temp();
   try {
     let r = cli(['--version'], dir);
-    assert.equal(r.status, 0); assert.match(r.stdout, /^libcal 1\.0\.0/);
+    assert.equal(r.status, 0); assert.match(r.stdout, /^libcal 1\.1\.0/);
     r = cli(['help'], dir);
     assert.equal(r.status, 0); assert.match(r.stdout, /LibCal quick start/); assert.match(r.stdout, /libcal login/);
     r = cli([], dir);
@@ -259,6 +340,8 @@ test('single CLI entry: help/version/status/setup work offline and use only the 
     assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /pr,walton/);
     const prefs = JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8'));
     assert.deepEqual(prefs.defaults, { locations: ['pr', 'walton'], kind: 'room', capacity: '6' });
+    assert.deepEqual(prefs.weights, { longest: 0.7, total: 0.2, near: 0.1 });
+    assert.equal(prefs.version, 2);
     assert.equal(getStateDir(), process.env.LIBCAL_STATE_DIR || join(process.env.USERPROFILE, '.dsh', 'state', 'libcal-book'));
     r = cli(['does-not-exist'], dir);
     assert.equal(r.status, 1); assert.match(r.stderr, /Unknown command/);
@@ -266,6 +349,37 @@ test('single CLI entry: help/version/status/setup work offline and use only the 
     assert.equal(r.status, 1); assert.match(r.stderr, /book needs|interactive/i);
     r = cli(['book', '--date', 'tomorrow', '--from', '9:07', '--to', '12:00'], dir);
     assert.equal(r.status, 1); assert.match(r.stderr, /15-minute/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('formula command shows, saves, validates and resets L/O/P weights in isolated state', () => {
+  const dir = temp();
+  try {
+    let r = cli(['formula'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /longest free block.*0\.7/);
+    assert.match(r.stdout, /score > 0/);
+    assert.match(r.stdout, /never printed/);
+    r = cli(['formula', 'set', '0.8', '0.2', '0'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    let prefs = JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8'));
+    assert.deepEqual(prefs.weights, { longest: 0.8, total: 0.2, near: 0 });
+    assert.deepEqual(prefs.defaults.locations, ['pr']);
+    r = cli(['weights', 'show'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /0\.8/);
+    for (const bad of [['set', '-0.1', '0.2', '0.1'], ['set', '0', '0', '0'], ['set', '1', '2'], ['set', 'abc', '1', '1']]) {
+      r = cli(['formula', ...bad], dir);
+      assert.equal(r.status, 1, bad.join(' '));
+      assert.match(r.stderr, /Error:/);
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).weights, { longest: 0.8, total: 0.2, near: 0 }, 'bad input keeps the old weights');
+    }
+    r = cli(['formula', 'reset'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    prefs = JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8'));
+    assert.deepEqual(prefs.weights, { longest: 0.7, total: 0.2, near: 0.1 });
+    r = cli(['book', '--date', 'tomorrow', '--from', '10:00', '--to', '12:00', '--explain'], dir);
+    assert.equal(r.status, 1); assert.match(r.stderr, /Unknown book option "--explain"/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -303,14 +417,18 @@ test('auto list follows saved rules without touching Task Scheduler; auto add wi
     assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /r-demo \| disabled/);
     r = cli(['auto', 'add', '--from', '10:00', '--to', '12:00', '--offsets', '14-14', '--time', '07:00', '--days', 'daily', '--rooms-favorites'], dir);
     assert.equal(r.status, 1); assert.match(r.stderr, /No room favorites saved/);
-    writeFileSync(join(dir, 'preferences.json'), JSON.stringify({ version: 1, defaults: { locations: ['pr'], kind: 'room', capacity: 'any' }, favorites: [{ location: 940, locationName: 'Philip Robinson Library', kind: 'room', id: 10999, name: 'SR331' }], rules: [] }));
+    writeFileSync(join(dir, 'preferences.json'), JSON.stringify({ version: 1, defaults: { locations: ['pr'], kind: 'room', capacity: 'any' }, favorites: [{ location: 940, locationName: 'Philip Robinson Library', kind: 'room', id: 10999, name: 'SR331' }, { location: 1378, locationName: 'Marjorie Robinson Library Rooms', kind: 'room', id: 9001, name: 'Marjorie Room' }], rules: [] }));
     r = cli(['auto', 'run', 'missing'], dir);
     assert.equal(r.status, 1); assert.match(r.stderr, /not found/);
     const runs = readFileSync(join(dir, 'runs.jsonl'), 'utf8');
     assert.match(runs, /missing_rule/);
     r = cli(['auto', 'add', '--from', '10:00', '--to', '12:00', '--offsets', '14-14', '--time', '07:00', '--days', 'mon-fri', '--rooms-favorites'], dir);
     assert.equal(r.status, 1); assert.match(r.stdout, /Rule preview/); assert.match(r.stdout, /SR331/); assert.match(r.stderr, /--yes/);
+    assert.ok(!r.stdout.includes('Marjorie Room'), 'default auto rules only use PR favorites');
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).rules, [], 'preview without --yes must not save a rule or register a task');
+    r = cli(['auto', 'add', '--location', 'marjorie', '--from', '10:00', '--to', '12:00', '--offsets', '14-14', '--time', '07:00', '--days', 'mon-fri', '--rooms-favorites'], dir);
+    assert.equal(r.status, 1); assert.match(r.stdout, /Rule preview/); assert.match(r.stdout, /Marjorie Room/); assert.ok(!r.stdout.includes('SR331'));
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).rules, [], 'explicit location preview still saves nothing without --yes');
     r = cli(['auto', 'add', '--from', '10:00', '--to', '12:00', '--dates', '2026-12-15..2026-12-16', '--at', '2020-01-01T07:00', '--rooms-favorites'], dir);
     assert.equal(r.status, 1); assert.match(r.stderr, /future/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
