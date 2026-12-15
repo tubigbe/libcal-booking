@@ -1,17 +1,19 @@
 # LibCal Booking
 
-一个面向纽卡斯尔大学图书馆的订房命令行工具：输入想用的时间段，脚本帮你筛出能订的房间、收藏优先的房间，选定后自动完成预订；也支持多日连订和定时自动预订。
+A small command-line tool for booking study rooms at Newcastle University libraries.
 
-## 安装
+You just type when you want a room. It checks what's free, puts your favorite rooms at the top when they fit, and books whichever one you pick. You can also use it to book the same slot across several days, or let it run on a timer.
 
-### 需要什么
+## Install
 
-- Windows 10 / 11
+You need:
+
+- Windows 10 or 11
 - Microsoft Edge
-- [Node.js 24](https://nodejs.org/)
-- 可访问本仓库的 GitHub 账号（仓库目前为私有）
+- Node.js 24 (the project is tested on Node 24)
+- A GitHub account that can see this repo. It's private right now.
 
-### 安装步骤
+Grab it and check Node:
 
 ```powershell
 git clone https://github.com/tubigbe/libcal-booking.git
@@ -19,161 +21,168 @@ cd libcal-booking
 node --version
 ```
 
-看到 `v24.x.x` 即可使用。项目**零 npm 依赖**，不需要运行 `npm install` 或构建；`git clone` 下载后就能直接用。
+It should print something like v24.x.x. That's it. There is no npm install step and nothing to build. No packages either. The scripts only use what Node already gives us plus your local Edge.
 
-下面的命令都在仓库目录里运行。也可以把该目录加入 PATH，之后在任何位置直接输入 `libcal.cmd`。
+All the commands below are meant to be run from inside the libcal-booking folder. If you don't want to do that, add the folder to your PATH and you can just type libcal.cmd from anywhere.
 
-## 用法
+## Usage
 
-### 1. 第一次使用：登录
+### First run: log in
 
 ```powershell
 .\libcal.cmd login
 ```
 
-脚本会打开一个受控 Edge 窗口并停在纽大官方登录页。在**官网页面**完成登录，看到账号已登录后关闭窗口即可。脚本不会读取或保存你的密码；会话由 Edge 保存在本机专用配置目录中，之后的查询、下单和定时任务都会复用它。
+This opens Edge on the uni's real login page. Sign in there like you normally would. The script never asks for your password, and it doesn't read or save it either. Edge keeps the login in a separate profile for this tool. When you're signed in, close the window. Your login will stick around for the next commands and for scheduled runs too.
 
-已经登录时会提示 `ALREADY SIGNED IN`。如果之后会话过期，重新运行 `login` 即可。
+If you're already signed in, it'll just say ALREADY SIGNED IN. If the session expires later, run login again.
 
-### 2. 订一次房：只输入时间段
+### Book one room
 
-直接运行入口，进入主菜单：
+Just run the entry point:
 
 ```powershell
 .\libcal.cmd
 ```
 
-选 **Book**，按提示输入日期（直接回车表示今天）和起止时间，例如 `10:00` 到 `12:00`。终端会列出房间，然后：
+Pick Book. It asks for a date and a time range. Leave the date blank if you mean today. For the times, something like 10:00 to 12:00 works.
 
-- 输入一个 `FULL` 行的编号（如 `1`）：立即预订该房间；
-- 输入 `f 3`：把第 3 行收藏；
-- 输入 `q`：退出。
+Then it prints a list of rooms. Type the row number of a FULL room, like 1, and it goes ahead and books it. Other little things you can type there:
 
-也可以从命令行一步完成：
+- f 3 saves row 3 as a favorite.
+- r 2 removes saved favorite number 2.
+- m 2 1 moves saved favorite 2 ahead of 1.
+- q quits without booking anything.
+
+You can also skip the menu and pass things straight in:
 
 ```powershell
-# 查看明天 10:00–12:00 能订的房间
+# See what's free tomorrow from 10:00 to 12:00
 .\libcal.cmd book --date tomorrow --from 10:00 --to 12:00
 
-# 只查 Philip Robinson，容量 6 人档，并展开显示排名分项
+# Same thing, just Philip Robinson and the up-to-6-people rooms. --explain shows the score bits.
 .\libcal.cmd book --date 2026-12-18 --from 14:00 --to 16:00 --location pr --capacity 6 --explain
 
-# 已经确定选第一个 FULL 结果，直接预订
+# You've seen the list and want row 1. This actually books it.
 .\libcal.cmd book --date tomorrow --from 10:00 --to 12:00 --select 1
 
-# 只演练建占位再撤掉，不真正提交
+# Pretend to book so you can see the flow. It makes a temporary hold and removes it. Nothing is submitted.
 .\libcal.cmd book --date tomorrow --from 10:00 --to 12:00 --select 1 --dry-run
 ```
 
-只有完整覆盖整个时间段的 `FULL` 房间可以选；其他行只供参考，脚本不会擅自缩短你的使用时间。
+Only FULL rows cover your whole time range. The others are just there to show what's close. The script won't quietly shorten your booking or move it somewhere else.
 
-默认查询三个馆的小组研讨间。用下面的命令改成自己常用的范围：
+By default it looks at group study rooms in all three libraries. You can change what it searches by default:
 
 ```powershell
 .\libcal.cmd setup --locations pr,marjorie,walton --kind room --capacity any
 ```
 
-想订单人座位时，在 `book` 加上 `--kind seat`。
+For a single seat, add --kind seat to book.
 
-### 3. 收藏房间
+### Favorites
 
-在查询结果里用 `f 行号` 收藏，最省事。也可以单独管理：
+The easy way to add a favorite is to type f and the row number while looking at results. There are a few commands for managing them later:
 
 ```powershell
-.\libcal.cmd favorites             # 查看收藏（前面的优先级更高）
-.\libcal.cmd favorites move 2 1    # 把第 2 个收藏移到最前
-.\libcal.cmd favorites remove 2    # 删除第 2 个收藏
+.\libcal.cmd favorites             # show them, highest priority first
+.\libcal.cmd favorites move 2 1    # move favorite 2 to the top
+.\libcal.cmd favorites remove 2    # delete favorite 2
 ```
 
-收藏按“馆 + 类型 + 房间号”识别，房名变化不会影响收藏。
+A favorite is tied to the library, type (room or seat) and room id. If the room gets renamed, the favorite still points to the same room.
 
-### 4. 连续多日预订
+### Book several days at once
 
-`series` 会在你选的多天里，每天按顺序尝试同一个（或同一组）房间：
+Use series when you want the same room or time slot on more than one day.
 
 ```powershell
-# 12 月 15 日至 19 日的工作日，每天 10:00–12:00，按列表第 1、3 个 FULL 房的顺序尝试
+# Weekdays from Dec 15 to 19, 10:00-12:00. Try FULL rooms 1 and 3 from the first list, in that order.
 .\libcal.cmd series --dates 2026-12-15..2026-12-19 --weekdays mon-fri --from 10:00 --to 12:00 --rooms 1,3
 
-# 从今天起连续 5 天，只试满足时段的收藏房
+# Next 5 days starting today, 14:00-16:00, only rooms in your favorites that fit
 .\libcal.cmd series --days 5 --from 14:00 --to 16:00 --favorites
 
-# 先演练，不真正提交
+# Just a dry run. No real bookings.
 .\libcal.cmd series --dates 2026-12-15..2026-12-19 --from 10:00 --to 12:00 --favorites --dry-run
 ```
 
-`--rooms` 的编号取自**第一个可订日期**列出的房间顺序。某天首选房不可用时会试你选过的下一间；都不行就跳过该天并继续后面的日期。不加参数运行 `series` 会进入引导式输入。
+The room numbers for --rooms come from the list for the first bookable date. Each day it tries the rooms in the order you picked. If the first one's taken, it tries the next. If none of them work that day, it skips that day and carries on with the rest. You can also just run series with no arguments and it'll ask you for each thing.
 
-### 5. 定时自动预订
+### Let it book on a schedule
 
-自动规则会在指定时刻查询并预订你收藏列表里的房间，例如“每天 07:00 自动订 14 天后的工作日上午 10:00–12:00”：
+You can save a rule that checks rooms and books them for you at a set time. For example, at 07:00 every weekday it could book a 10:00-12:00 slot 14 days ahead using your favorite rooms.
 
 ```powershell
-# 先看规则预览（不会保存或注册任务）
+# Preview only. Without --yes this does not save the rule or register any Windows task.
 .\libcal.cmd auto add --time 07:00 --days mon-fri --offsets 14-14 --from 10:00 --to 12:00 --rooms-favorites
 
-# 确认预览无误后加上 --yes 才会真正创建
+# Happy with the preview? Add --yes to actually create it.
 .\libcal.cmd auto add --time 07:00 --days mon-fri --offsets 14-14 --from 10:00 --to 12:00 --rooms-favorites --yes
 
-# 管理规则
+# Look after your rules
 .\libcal.cmd auto list
-.\libcal.cmd auto disable <规则ID>
-.\libcal.cmd auto enable <规则ID>
-.\libcal.cmd auto remove <规则ID>
+.\libcal.cmd auto disable <rule-id>
+.\libcal.cmd auto enable <rule-id>
+.\libcal.cmd auto remove <rule-id>
 ```
 
-参数说明：
+A few notes on the flags:
 
-- `--time 07:00 --days mon-fri`：每周一至周五 07:00 触发；也可以改用 `--at 2026-12-20T07:00` 只运行一次。
-- `--offsets 14-14`：预订触发日之后第 14 天；`--offsets 7-14` 则会检查之后第 7 到 14 天。也可以写固定日期 `--dates 2026-12-20..2026-12-24`。
-- `--rooms-favorites`：使用已保存的收藏房间，按收藏顺序尝试；自动规则不会临时改订非收藏房间。
-- 不加参数运行 `auto add` 会有逐步引导。所有时间按伦敦当地时间（Europe/London）解释。
+- --time 07:00 --days mon-fri means every weekday at 07:00. Want a one-off instead? Use something like --at 2026-12-20T07:00.
+- --offsets 14-14 means book the day 14 days after the run. --offsets 7-14 checks days 7 through 14 after it. You can also list fixed dates with --dates 2026-12-20..2026-12-24.
+- --rooms-favorites tells it to use your saved favorites, in your favorite order. It won't fall back to some random room you didn't save.
+- Run auto add with no flags if you want it to walk you through it.
 
-启用中的规则由 Windows 任务计划在后台运行，无需保持终端窗口或常驻脚本。错过触发时刻（电脑休眠、关机或未登录）不会补跑；后台不会弹窗，会话过期时请重新执行 `login`。
+When a rule is on, Windows Task Scheduler runs it in the background. You don't have to keep a terminal open, and there's no daemon sitting around. Times are London local time.
 
-### 6. 查看结果与处理异常
+It won't try to catch up on a run it missed because your laptop was asleep, turned off or logged out. Background runs also can't pop up a login window. If the session died, run login again. Also, you need at least one saved favorite room before making a rule.
+
+### Check what happened
 
 ```powershell
 .\libcal.cmd status
 ```
 
-显示最近的预订尝试、自动运行结果以及需要处理的事项。
+This shows recent booking attempts, recent scheduled runs, and anything that needs your attention.
 
-- 如果某笔预订已经点了最终提交，却没拿到确认页，状态会是 `needs_review`，自动提交会暂停。先查大学邮箱，再明确处理：
+One case worth knowing: suppose the script clicked the final submit button but then the page timed out or something broke before it could see the confirmation. It marks that attempt needs_review. That's on purpose. It doesn't know whether the booking went through, so automatic booking pauses rather than risk double-booking. Check your uni email first. Then tell it what happened using the attempt id:
 
-  ```powershell
-  .\libcal.cmd resolve <attemptId> confirmed
-  .\libcal.cmd resolve <attemptId> not_booked
-  ```
+```powershell
+.\libcal.cmd resolve <attemptId> confirmed
+.\libcal.cmd resolve <attemptId> not_booked
+```
 
-- 自己在官网手工订了房、占用了每日额度，可以告诉脚本：
+If you booked something yourself on the library website and it eats into your daily limit, you can tell the script about it. This is only for the local quota check; it doesn't touch LibCal.
 
-  ```powershell
-  .\libcal.cmd account hold --date 2026-12-18 --from 10:00 --to 12:00 --note "官网手工预订"
-  .\libcal.cmd account release <id>
-  ```
+```powershell
+.\libcal.cmd account hold --date 2026-12-18 --from 10:00 --to 12:00 --note "booked it myself"
+.\libcal.cmd account release <id>
+```
 
-官方规则：单笔 15 分钟至 4 小时；每天最多 2 笔、合计最多 8 小时；最多提前 14 天。官网限制更严时以官网为准。
+The uni's current rules are 15 minutes to 4 hours per booking, up to 2 bookings and 8 hours total per day, and up to 14 days ahead. If the website is stricter, the website wins.
 
-其他帮助：`libcal.cmd help`、`libcal.cmd help auto`、`libcal.cmd book --help`。
+Need a reminder of the commands? Try .\libcal.cmd help, .\libcal.cmd help auto, or .\libcal.cmd book --help.
 
-## 最终效果
+## What it actually looks like
 
-输入时间段后，终端把**能直接订的房间放在最前面**：满足时段的收藏按你的收藏顺序优先，然后是其他满足时段的房间；不满足的房间排在后面并明确标为仅供参考。
+You give it a time range. The terminal puts the rooms you can actually book right now at the top. Fitting favorites come first in your saved order. Other rooms that fit come next. Rooms that don't fit go underneath, clearly marked as just showing what's nearby.
+
+Something like this (shortened example):
 
 ```text
 Newcastle University Library | 2026-12-15 | 10:00-12:00
 FULL MATCHES - bookable for the whole interval (3)
-    1 [FAV][FULL] Philip Robinson Library | Level 3 SR332 (#15833) | free 10:00-12:00
-    2 [FULL] Philip Robinson Library | Level 3 SR333 (#10998) | free 10:00-12:00
-    3 [FULL] Philip Robinson Library | Level 4 SR425 (#11020) | free 10:00-12:00
+    1 [FAV][FULL] Philip Robinson Library | Level 3 SR332 (#15833) | free 08:30-22:00
+    2 [FULL] Philip Robinson Library | Level 3 SR333 (#10998) | free 08:30-22:00
+    3 [FULL] Philip Robinson Library | Level 4 SR425 (#11020) | free 08:30-22:00
 
-NOT A FULL MATCH - information only; cannot book here (2)
+NOT A FULL MATCH - information only; cannot book the whole time here (2)
     4 [PARTIAL] Philip Robinson Library | Level 3 SR334 (#10980) | usable 60/120m continuous, 60m total inside request | score 0.5500
     5 [OUTSIDE] Philip Robinson Library | Level 3 SR331 (#10999) | no overlap; nearest free block gap 30m | score 0.0750
 ```
 
-选中一个 `FULL` 行号后，脚本自动复核空位并完成预订。真正成功时看到：
+You pick a FULL row, it checks the room is still free, and then it books it. You don't have to sit there and confirm a second time. When the official confirmation page shows up, the terminal prints:
 
 ```text
 BOOKING CONFIRMED
@@ -187,6 +196,6 @@ BOOKING CONFIRMED
 Scan the QR code on arrival; cancel from the link in the confirmation email.
 ```
 
-同时大学会发送确认邮件。到达后记得扫码签到；需要取消时使用确认邮件里的链接。
+You'll get the usual confirmation email too. Scan the QR code when you show up. If you need to cancel, use the link in that email, because that's the only place LibCal gives you.
 
-多日连订最后会逐日列出 `confirmed`（已订）、`no_match`（没有合适房）、`unavailable`（都被占）或 `skipped_quota`（当天额度已用完）等结果，订成几天就保留几天，不会为了凑数改订你没选的房间。定时规则每次运行的结果可以在 `libcal.cmd status` 里查看。
+For multi-day runs, the final report is one line per date. You'll see confirmed for the ones that worked, no_match if none of the rooms you picked fit, unavailable if they were all taken, skipped_quota if you'd used up that day's allowance, and so on. It keeps whatever it managed to book and won't tack on rooms you didn't ask for just to fill the limit. For rules that run on a timer, the results land in .\libcal.cmd status.
