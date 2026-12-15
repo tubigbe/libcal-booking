@@ -1,152 +1,192 @@
-# LibCal Booking — Newcastle University Library
+# LibCal Booking
 
-**SCRIPT: REUSABLE** · zero npm dependencies · Node 24 + Microsoft Edge on Windows
+一个面向纽卡斯尔大学图书馆的订房命令行工具：输入想用的时间段，脚本帮你筛出能订的房间、收藏优先的房间，选定后自动完成预订；也支持多日连订和定时自动预订。
 
-One user-facing entry: **`libcal.cmd`** (or `node libcal.mjs`). Login, ranked room search, favorites, booking, multi-day series, automatic rules, status and help all live behind it. The files inside are implementation modules, not additional entry points.
+## 安装
 
-## Quick start
+### 需要什么
 
-Run from `D:/deepseek_harness/tools/libcal-space`, or add that directory to PATH and type `libcal.cmd`.
+- Windows 10 / 11
+- Microsoft Edge
+- [Node.js 24](https://nodejs.org/)
+- 可访问本仓库的 GitHub 账号（仓库目前为私有）
 
-```bat
-libcal.cmd login
-libcal.cmd
-```
-
-1. `login` opens a script-controlled Edge on the official university sign-in page if there is no saved session. Enter your password only in the browser; Edge keeps the session in its dedicated profile. The script never asks for, stores, prints or exports your password or cookies.
-2. Running the entry with no arguments opens the English home menu. Pick **Book**, enter a date (Enter = today) and the requested start/end time, then type the row number to book. Type `f N` to save a room as a favorite, `r N` to remove a saved favorite, `m A B` to move one.
-3. `libcal.cmd help` prints the one-screen quick start. Every subcommand has its own help, for example `libcal.cmd help auto` or `libcal.cmd book --help`.
-
-Terminal output is English by design, to avoid Windows code-page surprises. Times are Europe/London wall-clock times, aligned to 15 minutes.
-
-### Everyday commands
-
-```bat
-REM rooms that fully cover tomorrow 10:00-12:00 (default scope: all three libraries, rooms)
-libcal.cmd book --date tomorrow --from 10:00 --to 12:00 --explain
-libcal.cmd book --date 2026-12-18 --from 14:00 --to 16:00 --location pr --capacity 6 --select 1
-
-REM single-seat mode is still available
-libcal.cmd book --kind seat --date tomorrow --from 09:00 --to 10:00
-
-REM saved defaults used by later queries
-libcal.cmd setup --locations pr,marjorie,walton --kind room --capacity any
-
-REM favorites
-libcal.cmd favorites
-libcal.cmd favorites move 2 1
-libcal.cmd favorites remove 2
-
-REM multi-day: only rooms 1 and 3 from the first listed date, in that order
-libcal.cmd series --dates 2026-12-15..2026-12-19 --weekdays mon-fri --from 10:00 --to 12:00 --rooms 1,3
-libcal.cmd series --days 5 --from 14:00 --to 16:00 --favorites
-
-REM automation with saved favorites (without a TTY, --yes records explicit consent)
-libcal.cmd auto add --time 07:00 --days mon-fri --offsets 14-14 --from 10:00 --to 12:00 --rooms-favorites --yes
-libcal.cmd auto list
-libcal.cmd auto disable r-...
-libcal.cmd status
-```
-
-With no arguments `series` and `auto add` start guided flows. In `book`, providing `--from` and `--to` together selects direct mode. `--dry-run` creates a temporary hold and removes it without submitting. It is still a server-side action and needs a saved valid login.
-
-## Ranking: every room, two sections
-
-For a request `R = [a,b)` of `D = b-a` minutes, all rooms in the selected scope/date are included, even those with no free slots. Free slots returned by LibCal are usable only when they have no `className`; touching/overlapping free blocks form one contiguous period.
-
-**Section 1 — FULL.** A single merged free period covers the entire requested interval. Favorites come first in their saved order, then other full matches.
-
-**Section 2 — not full, ordered by relevance.** For each free block, let `u` be its contiguous length inside `R` and `gap` its distance from `R` (zero when touching or intersecting):
-
-- `L = max(u)` — longest continuous usable part; weight **0.70**
-- `O = sum(u)` — total free time inside the request; weight **0.20**
-- `P = max(max(0, 1 - gap/D))` — proximity of the nearest free block; weight **0.10**, zero when the day has no usable free block
-
-**`S = 0.70·L/D + 0.20·O/D + 0.10·P`.** Full matches are classified separately with `S=1`. Among non-matches, ties are broken by shortfall to a full match, nearest gap, total usable free minutes that day, favorite status, then location/name/id. Favoritism never inflates `S`.
-
-**[PARTIAL]** has some overlap but cannot cover the interval. **[OUTSIDE]** has only availability elsewhere that day; the gap is shown. **[NONE]** has no usable availability that day. Only FULL rows can be booked. The script never silently shortens the requested interval. `--explain` shows `L/D, O/D, P, S`.
-
-A favorite's identity is `(location lid, kind, id)`; the display name is only cached metadata. Renames do not create duplicates. Automatic rules store a snapshot of the selected saved rooms, so later favorite edits do not change an enabled rule.
-
-## Booking safety
-
-- One write engine, one append-only ledger, one single-writer lock shared by interactive, series and automatic runs. Only the Edge child launched by the current run is closed; unrelated Edge windows are never killed.
-- A batch uses one dedicated Edge. Before every reservation the script fetches a fresh grid/checksum inside the authenticated page and drives the site's own booking flow. Never reuse a checksum from an earlier listing or reservation.
-- **BOOKING CONFIRMED** is printed only after the official confirmation page is detected. The room, floor, date and time come from that page. An HTTP 200 or a hold is not success.
-- Immediately before the final **Submit my Booking** click, a `submitting` intent with an attempt id is durably appended. Only then is the button clicked, once. If the outcome cannot be established (timeout, crash, lost confirmation page), it becomes `needs_review` and automatic submissions stop. Check the university email, then resolve explicitly:
-
-  ```bat
-  libcal.cmd status
-  libcal.cmd resolve auto-xxxx confirmed
-  libcal.cmd resolve auto-xxxx not_booked
-  ```
-
-  Confirmed and uncertain intents both consume quota; `not_booked` releases it. A confirmed booking is never auto-retried.
-- Expired login stops a run. Background tasks never open a login prompt. Run `libcal.cmd login` again, then retry deliberately.
-- No cancellation/check-in automation, password storage, CAPTCHA bypass, multi-account pooling, parallel browsers or repeated probing of rejected limits.
-
-### Published limits and manual bookings
-
-As checked on **2026-12-14**, Newcastle University's official guidance lists the same limits for Philip Robinson, Marjorie Robinson and Walton: 15 minutes to 4 hours per booking; at most 2 bookings and 8 hours (480 minutes) per day; up to 14 days ahead. Source: <https://www.ncl.ac.uk/library/visiting-the-library/philip-robinson-library/book-a-study-space/> (also linked by the LibCal booking form).
-
-The constants live once in `libcal-store.mjs` (`POLICY`). The local planner counts confirmed, submitting and needs-review records per calendar day across all libraries and all rules. The official server is authoritative when stricter; an explicit quota refusal stops rather than encourages more attempts. Bookings or cancellations you make manually on the website are invisible to the local ledger. Declare known manual bookings:
-
-```bat
-libcal.cmd account hold --date 2026-12-18 --from 10:00 --to 12:00 --note "booked on website"
-libcal.cmd account release m-xxxx
-```
-
-These commands only update the local quota planner. They never book, cancel or modify anything on LibCal.
-
-## Multi-day series
-
-`series` ranks the first eligible date, lets you select an ordered list of desired rooms (row numbers or fitting saved favorites), and tries that order on every selected date. A day goes to the first desired room that fully matches and books successfully. If none fits, that day is skipped and later dates continue. It does not substitute unselected rooms or promise contiguous calendar days with no gaps. The final report lists each date as `confirmed / dry_run / no_match / unavailable / skipped_quota / skipped_past / skipped_window`; partial completion is visible and exits with code 7.
-
-Each series run requests one reservation per eligible date. To use a second time block on the same day, create another explicit series or auto rule. All runs share the same daily account quota.
-
-## Automatic rules
-
-`libcal.cmd auto add` stores a rule and registers one per-user Windows Task Scheduler task named `LibCal-<ruleId>`. There is no resident Node daemon. At the saved local time it launches the same entry through `libcal-silent.vbs` as `libcal.mjs auto run <ruleId>`. Rules only use saved favorite rooms of the chosen kind, in saved order; they never book a non-favorite.
-
-Rule fields:
-
-- **Booking interval:** `--from HH:MM --to HH:MM`, 15–240 minutes.
-- **Targets:** explicit dates `--dates YYYY-MM-DD..YYYY-MM-DD`, or rolling day offsets relative to the run date `--offsets 7-14`; optional target weekday filter `--weekdays mon-fri`. The first target run may book several consecutive eligible dates.
-- **Trigger:** one-off `--at YYYY-MM-DDTHH:MM`, or weekly local `--time HH:MM --days mon-fri`. Omitting `--days` with `--weekdays` uses those weekdays for the trigger as well.
-- **Rooms:** `--rooms-favorites` snapshots all saved favorites of the default kind (or `--kind room|seat` override). Interactive `auto add` uses the same snapshot.
-- **Consent:** interactive preview asks yes/no. Non-interactive creation requires `--yes`; without it the preview is shown and nothing is saved or registered.
-
-The task uses the current user's interactive logon token and no stored Windows password. It runs only while that user is logged on; missed triggers while asleep/off is not replayed (`StartWhenAvailable=false`). Scheduled runs never prompt. Expired login is recorded as `auth_required`, no availability as `no_availability`. `libcal.cmd status` shows recent runs; the confirmation email remains authoritative. `auto enable/disable/remove` updates the OS task together with the rule; failed task changes roll back the rule change. Registering the first rule is the only step that creates a Task Scheduler task.
-
-## State and privacy
-
-Default state directory: `%USERPROFILE%\\.dsh\\state\\libcal-book`. Override for isolated tests with `LIBCAL_STATE_DIR`.
-
-| Path | Contents |
-|---|---|
-| `preferences.json` | defaults, ordered favorites, automatic rules with a snapshot of their rooms |
-| `bookings.jsonl` | append-only reservation attempts: legacy successful bookings plus new `submitted / confirmed / failed / needs_review` and resolution events |
-| `runs.jsonl` | automatic-run outcome summaries |
-| `bookings.lock` | transient single-writer PID/token lock; dead-PID stale locks are reclaimed |
-| `profile\\` | dedicated Edge profile containing sign-in state, managed only by Edge |
-
-No cookies, passwords, API keys or GitHub tokens belong in preferences, ledger, logs or Git. Configuration writes use a temporary file and rename; ledger appends fsync. Exit codes for the unified entry: 0 all done, 1 usage/config, 2 login required, 3 unavailable/duplicate, 4 browser/network/query, 5 server/quota refusal, 6 uncertain outcome, 7 partial batch. Legacy `libcal-space.mjs` and `libcal-book.mjs` keep their original command-line uses while delegating to the shared engine/policy.
-
-## Files and development
-
-- `libcal.cmd` → `libcal.mjs`: single entry/router + ranking fetch + execution orchestration.
-- `libcal-rank.mjs`: pure time matching and score; `libcal-ui.mjs`: English help/menu/rendering.
-- `libcal-store.mjs`: preferences, ledger, quota, lock; `libcal-auto.mjs`: rule expansion and scheduled-task XML.
-- `libcal-book.mjs` + `cdp.mjs`: authenticated Edge session and booking page flow; `libcal-space.mjs`: original read-only HTTP/parsing base.
-- `libcal-silent.vbs`: internal hidden launcher used only by registered tasks.
-- `test/libcal-booking.test.mjs`: offline tests for ranking, favorites, quota, state, task XML, help and CLI. `test/libcal-space.test.mjs`: original fixtures tests.
+### 安装步骤
 
 ```powershell
-node --test test/libcal-space.test.mjs test/libcal-booking.test.mjs
+git clone https://github.com/tubigbe/libcal-booking.git
+cd libcal-booking
+node --version
 ```
 
-Tests never contact LibCal, open Edge, make a reservation or register a scheduled task. Real usage starts with read-only listing and `--dry-run`; any real test reservation or enabled rule needs a specific confirmation from the account owner. See `CONTRIBUTING.md` for the proposed owner/collaborator split.
+看到 `v24.x.x` 即可使用。项目**零 npm 依赖**，不需要运行 `npm install` 或构建；`git clone` 下载后就能直接用。
 
-### Legacy interface notes
+下面的命令都在仓库目录里运行。也可以把该目录加入 PATH，之后在任何位置直接输入 `libcal.cmd`。
 
-The old `libcal-space.mjs` output and options remain available for read-only scripts. `libcal-book.mjs --check/--dry-run/--id ...` remains a single-booking compatibility entry; new work should use the unified entry. LibCal still requires a real browser session for writes; raw HTTP replay of the SSO/token/checksum chain is intentionally not implemented. If LibCal changes its page, start from the protocol notes in the earlier module headers and fixtures, recapture only public/redacted shapes, and update the offline tests before trying real writes.
+## 用法
+
+### 1. 第一次使用：登录
+
+```powershell
+.\libcal.cmd login
+```
+
+脚本会打开一个受控 Edge 窗口并停在纽大官方登录页。在**官网页面**完成登录，看到账号已登录后关闭窗口即可。脚本不会读取或保存你的密码；会话由 Edge 保存在本机专用配置目录中，之后的查询、下单和定时任务都会复用它。
+
+已经登录时会提示 `ALREADY SIGNED IN`。如果之后会话过期，重新运行 `login` 即可。
+
+### 2. 订一次房：只输入时间段
+
+直接运行入口，进入主菜单：
+
+```powershell
+.\libcal.cmd
+```
+
+选 **Book**，按提示输入日期（直接回车表示今天）和起止时间，例如 `10:00` 到 `12:00`。终端会列出房间，然后：
+
+- 输入一个 `FULL` 行的编号（如 `1`）：立即预订该房间；
+- 输入 `f 3`：把第 3 行收藏；
+- 输入 `q`：退出。
+
+也可以从命令行一步完成：
+
+```powershell
+# 查看明天 10:00–12:00 能订的房间
+.\libcal.cmd book --date tomorrow --from 10:00 --to 12:00
+
+# 只查 Philip Robinson，容量 6 人档，并展开显示排名分项
+.\libcal.cmd book --date 2026-12-18 --from 14:00 --to 16:00 --location pr --capacity 6 --explain
+
+# 已经确定选第一个 FULL 结果，直接预订
+.\libcal.cmd book --date tomorrow --from 10:00 --to 12:00 --select 1
+
+# 只演练建占位再撤掉，不真正提交
+.\libcal.cmd book --date tomorrow --from 10:00 --to 12:00 --select 1 --dry-run
+```
+
+只有完整覆盖整个时间段的 `FULL` 房间可以选；其他行只供参考，脚本不会擅自缩短你的使用时间。
+
+默认查询三个馆的小组研讨间。用下面的命令改成自己常用的范围：
+
+```powershell
+.\libcal.cmd setup --locations pr,marjorie,walton --kind room --capacity any
+```
+
+想订单人座位时，在 `book` 加上 `--kind seat`。
+
+### 3. 收藏房间
+
+在查询结果里用 `f 行号` 收藏，最省事。也可以单独管理：
+
+```powershell
+.\libcal.cmd favorites             # 查看收藏（前面的优先级更高）
+.\libcal.cmd favorites move 2 1    # 把第 2 个收藏移到最前
+.\libcal.cmd favorites remove 2    # 删除第 2 个收藏
+```
+
+收藏按“馆 + 类型 + 房间号”识别，房名变化不会影响收藏。
+
+### 4. 连续多日预订
+
+`series` 会在你选的多天里，每天按顺序尝试同一个（或同一组）房间：
+
+```powershell
+# 12 月 15 日至 19 日的工作日，每天 10:00–12:00，按列表第 1、3 个 FULL 房的顺序尝试
+.\libcal.cmd series --dates 2026-12-15..2026-12-19 --weekdays mon-fri --from 10:00 --to 12:00 --rooms 1,3
+
+# 从今天起连续 5 天，只试满足时段的收藏房
+.\libcal.cmd series --days 5 --from 14:00 --to 16:00 --favorites
+
+# 先演练，不真正提交
+.\libcal.cmd series --dates 2026-12-15..2026-12-19 --from 10:00 --to 12:00 --favorites --dry-run
+```
+
+`--rooms` 的编号取自**第一个可订日期**列出的房间顺序。某天首选房不可用时会试你选过的下一间；都不行就跳过该天并继续后面的日期。不加参数运行 `series` 会进入引导式输入。
+
+### 5. 定时自动预订
+
+自动规则会在指定时刻查询并预订你收藏列表里的房间，例如“每天 07:00 自动订 14 天后的工作日上午 10:00–12:00”：
+
+```powershell
+# 先看规则预览（不会保存或注册任务）
+.\libcal.cmd auto add --time 07:00 --days mon-fri --offsets 14-14 --from 10:00 --to 12:00 --rooms-favorites
+
+# 确认预览无误后加上 --yes 才会真正创建
+.\libcal.cmd auto add --time 07:00 --days mon-fri --offsets 14-14 --from 10:00 --to 12:00 --rooms-favorites --yes
+
+# 管理规则
+.\libcal.cmd auto list
+.\libcal.cmd auto disable <规则ID>
+.\libcal.cmd auto enable <规则ID>
+.\libcal.cmd auto remove <规则ID>
+```
+
+参数说明：
+
+- `--time 07:00 --days mon-fri`：每周一至周五 07:00 触发；也可以改用 `--at 2026-12-20T07:00` 只运行一次。
+- `--offsets 14-14`：预订触发日之后第 14 天；`--offsets 7-14` 则会检查之后第 7 到 14 天。也可以写固定日期 `--dates 2026-12-20..2026-12-24`。
+- `--rooms-favorites`：使用已保存的收藏房间，按收藏顺序尝试；自动规则不会临时改订非收藏房间。
+- 不加参数运行 `auto add` 会有逐步引导。所有时间按伦敦当地时间（Europe/London）解释。
+
+启用中的规则由 Windows 任务计划在后台运行，无需保持终端窗口或常驻脚本。错过触发时刻（电脑休眠、关机或未登录）不会补跑；后台不会弹窗，会话过期时请重新执行 `login`。
+
+### 6. 查看结果与处理异常
+
+```powershell
+.\libcal.cmd status
+```
+
+显示最近的预订尝试、自动运行结果以及需要处理的事项。
+
+- 如果某笔预订已经点了最终提交，却没拿到确认页，状态会是 `needs_review`，自动提交会暂停。先查大学邮箱，再明确处理：
+
+  ```powershell
+  .\libcal.cmd resolve <attemptId> confirmed
+  .\libcal.cmd resolve <attemptId> not_booked
+  ```
+
+- 自己在官网手工订了房、占用了每日额度，可以告诉脚本：
+
+  ```powershell
+  .\libcal.cmd account hold --date 2026-12-18 --from 10:00 --to 12:00 --note "官网手工预订"
+  .\libcal.cmd account release <id>
+  ```
+
+官方规则：单笔 15 分钟至 4 小时；每天最多 2 笔、合计最多 8 小时；最多提前 14 天。官网限制更严时以官网为准。
+
+其他帮助：`libcal.cmd help`、`libcal.cmd help auto`、`libcal.cmd book --help`。
+
+## 最终效果
+
+输入时间段后，终端把**能直接订的房间放在最前面**：满足时段的收藏按你的收藏顺序优先，然后是其他满足时段的房间；不满足的房间排在后面并明确标为仅供参考。
+
+```text
+Newcastle University Library | 2026-12-15 | 10:00-12:00
+FULL MATCHES - bookable for the whole interval (3)
+    1 [FAV][FULL] Philip Robinson Library | Level 3 SR332 (#15833) | free 10:00-12:00
+    2 [FULL] Philip Robinson Library | Level 3 SR333 (#10998) | free 10:00-12:00
+    3 [FULL] Philip Robinson Library | Level 4 SR425 (#11020) | free 10:00-12:00
+
+NOT A FULL MATCH - information only; cannot book here (2)
+    4 [PARTIAL] Philip Robinson Library | Level 3 SR334 (#10980) | usable 60/120m continuous, 60m total inside request | score 0.5500
+    5 [OUTSIDE] Philip Robinson Library | Level 3 SR331 (#10999) | no overlap; nearest free block gap 30m | score 0.0750
+```
+
+选中一个 `FULL` 行号后，脚本自动复核空位并完成预订。真正成功时看到：
+
+```text
+BOOKING CONFIRMED
+  Location : Philip Robinson Library
+  Floor    : Level 3
+  Space    : Level 3 SR332
+  Date     : Tuesday, December 15th, 2026
+  Time     : 10:00 - 12:00
+  Reference: b-xxxxxxxx-xxxxxxxx
+
+Scan the QR code on arrival; cancel from the link in the confirmation email.
+```
+
+同时大学会发送确认邮件。到达后记得扫码签到；需要取消时使用确认邮件里的链接。
+
+多日连订最后会逐日列出 `confirmed`（已订）、`no_match`（没有合适房）、`unavailable`（都被占）或 `skipped_quota`（当天额度已用完）等结果，订成几天就保留几天，不会为了凑数改订你没选的房间。定时规则每次运行的结果可以在 `libcal.cmd status` 里查看。
