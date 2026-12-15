@@ -9,7 +9,7 @@ This directory is its own Git repository. It is **not** the D:\deepseek_harness 
 | **tubigbe** | Repository owner, main maintainer, final reviewer/release owner | Admin on `tubigbe/libcal-booking` |
 | **keziamarche** (Mar's GitHub account) | Collaborator, feature owner and reviewer | **Write**; no Admin unless explicitly agreed later |
 
-Only tubigbe creates/changes the repository, edits collaborators or publishes release tags. Mar accepts the invitation on her own account and pushes branches directly to the same `origin`. Both authenticate separately with their own GitHub login or SSH key. Never share a PAT, cookie, password or one person's commit identity; if both work on one Windows PC, use separate clones and credential contexts. Commit email should be each account's GitHub noreply address.
+Only tubigbe creates/changes the repository, edits collaborators or publishes release tags. Mar accepts the invitation on her own account and pushes branches directly to the same `origin`. Both authenticate separately with their own GitHub login or SSH key. Never share a PAT, cookie, password or one person's commit identity; if both work on one Windows PC, use separate clones and credential contexts. Use the identity bound by the helper's per-account Git profile; never set the other person's name or email on your commits.
 
 ## Code ownership (reduce merge conflicts)
 
