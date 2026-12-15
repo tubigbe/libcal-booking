@@ -2,7 +2,7 @@
 
 A small command-line tool for booking study rooms at Newcastle University libraries.
 
-You just type when you want a room. It checks what's free at Philip Robinson by default, puts your favorite rooms at the top when they fit, and books whichever one you pick. You can also use it to book the same slot across several days, or let it run on a timer.
+You just type when you want a room. It checks what's free at Philip Robinson by default, puts your favorite rooms at the top when they fit, and books whichever one you pick. If no room fits your whole time, pick one of the partial matches and use a little terminal slider to choose the exact time you actually want. You can also let it run on a timer.
 
 ## Install
 
@@ -45,14 +45,55 @@ Just run the entry point:
 .\libcal.cmd
 ```
 
-Pick Book. It asks for a date and a time range. Leave the date blank if you mean today. For the times, something like 10:00 to 12:00 works.
+Pick Book. It asks for a date and a time range. Leave the date blank if you mean today. For the times, something like 10:00 to 12:00 works. The date/time prompts also accept b to go back to the menu, and they remember the values you just typed.
 
-Then it prints a list of rooms. Type the row number of a [FULL] room, like 1, and it goes ahead and books it. Other little things you can type there:
+Then it prints one list of rooms. Each row starts with [FULL] or [PARTIAL].
+
+- If the row is [FULL], type its row number and the script goes ahead and books that room for your whole time range. It re-checks the live site before submitting.
+- If the list has only [PARTIAL] rooms, typing a row number does not book anything yet. It opens the time slider for that one room, where you pick the actual time you want. More on that below.
+- If the list has [FULL] rooms, pick a [FULL] row. A [PARTIAL] row in that same list is still just a suggestion. Go back and change your time if you want one of those instead.
+
+Other little things you can type at the room list:
 
 - f 3 saves row 3 as a favorite.
 - r 2 removes saved favorite number 2.
 - m 2 1 moves saved favorite 2 ahead of 1.
+- b goes back one layer, to the date and time prompts.
 - q quits without booking anything.
+
+#### The partial-room time slider
+
+Suppose nothing covers your full range, so all you see are [PARTIAL] rooms. Pick the room you like. Now the script shows that room's real free time for the whole day and lets you adjust the start and end yourself. Your original request is printed at the top just for reference. You are not stuck inside it.
+
+```text
+Adjust your booking time
+  Philip Robinson Library | Level 4 SR425 | 2026-12-15
+  Your original request: 10:00-12:00
+
+  Free blocks that day (choose one; one booking cannot cross a gap):
+  > 1  10:30-13:00   current block
+    2  14:00-16:00
+
+  10:30                                       13:00
+  [==========================================].....
+  start: 10:30   end: 12:45 [active]   length: 2h 15m (max 4h)
+
+  Left/Right: move the active handle by 15 min   Tab: switch start/end
+  Up/Down: choose another free block              Enter: book this time
+  Esc or b: back to the room list (nothing booked)
+```
+
+How the slider works:
+
+- Left and Right move the active handle by 15 minutes. Tab switches which handle is active: start or end.
+- The start and end can move anywhere inside the selected free block for that day, even outside the time you originally typed.
+- The gap between the two handles can be as short as 15 minutes and as long as 4 hours. It will not go past either limit.
+- A booking has to be one continuous stretch of free time. If the room is free 09:00-11:00 and again 13:00-15:00, those are two separate blocks. You can pick one block for this booking, not both. Up and Down switch which single block is active; the other block is never included in the same booking.
+- Enter on the slider books exactly the time shown on the screen. It still uses the normal booking flow and checks the live site. Esc or b leaves the slider and goes back to the room list without booking or changing anything.
+
+The room list stays underneath the slider. Going back from the slider returns to that same list. Going back from the list returns to the date and time prompts with your old answers filled in. Press Enter to keep an answer or type a new one. One back always moves up exactly one layer.
+
+If the query shows no rooms at all, the script does not close itself. It prints the empty result and waits at `b = change time, q = exit`. Type b to go back and enter another time, or q to stop.
 
 You can also skip the menu and pass things straight in:
 
@@ -70,7 +111,9 @@ You can also skip the menu and pass things straight in:
 .\libcal.cmd book --date tomorrow --from 10:00 --to 12:00 --select 1 --dry-run
 ```
 
-Every row starts with [FULL] or [PARTIAL]. [FULL] covers your whole time range. [PARTIAL] does not cover the whole range, but it still scores above zero. Anything with a score of zero is left out of the list. Only [FULL] rooms can actually be booked. The script won't quietly shorten your booking or move it somewhere else. Scores only decide the order; they are not printed in the list.
+Running `.\libcal.cmd book` in a terminal still gives you the interactive list and slider even if you pass the date and times on the command line. `--select N` is the direct shortcut that skips the interactive room prompt: it books row N only when that row is [FULL], and it will refuse a [PARTIAL] row because there is no slider to adjust. For a partial room, run book interactively and pick the row there.
+
+Every row starts with [FULL] or [PARTIAL]. [FULL] covers your whole time range. [PARTIAL] does not cover the whole range, but it still scores above zero. Anything with a score of zero is left out of the list. Scores only decide the order; they are not printed in the list. [PARTIAL] rooms are recommendations for you to adjust on the slider. The script never silently shortens your request; the time that actually gets booked is the one you confirm on the slider. Automatic rules still only book [FULL] rooms.
 
 By default it only looks at Philip Robinson (PR). If you want another library, say so with --location. You can also change the saved default:
 
@@ -113,24 +156,7 @@ The defaults are longest = 0.7, total = 0.2 and near = 0.1. You can look at them
 .\libcal.cmd formula reset                  # go back to 0.7 0.2 0.1
 ```
 
-Weights must be numbers at least 0, and at least one must be above 0. If you type something bad, the old weights stay. These weights only change how non-full rooms are ordered and whether they make the cut. [FULL] rooms always come first: fitting favorites in your saved order, then other full rooms. A non-full room needs a score above 0 to appear. Scores are only for sorting, so you won't see them in the room list.
-
-### Book several days at once
-
-Use series when you want the same room or time slot on more than one day.
-
-```powershell
-# Weekdays from Dec 15 to 19, 10:00-12:00. Try [FULL] rooms 1 and 3 from the first list, in that order.
-.\libcal.cmd series --dates 2026-12-15..2026-12-19 --weekdays mon-fri --from 10:00 --to 12:00 --rooms 1,3
-
-# Next 5 days starting today, 14:00-16:00, only rooms in your favorites that fit
-.\libcal.cmd series --days 5 --from 14:00 --to 16:00 --favorites
-
-# Just a dry run. No real bookings.
-.\libcal.cmd series --dates 2026-12-15..2026-12-19 --from 10:00 --to 12:00 --favorites --dry-run
-```
-
-The room numbers for --rooms come from the list for the first bookable date. Each day it tries the rooms in the order you picked. If the first one's taken, it tries the next. If none of them work that day, it skips that day and carries on with the rest. You can also just run series with no arguments and it'll ask you for each thing.
+Weights must be numbers at least 0, and at least one must be above 0. If you type something bad, the old weights stay. These weights only change how non-full rooms are ordered and whether they make the cut. [FULL] rooms always come first: fitting favorites in your saved order, then other full rooms. A non-full room needs a score above 0 to appear in the list as a possible [PARTIAL] pick. Scores are only for sorting, so you won't see them in the room list.
 
 ### Let it book on a schedule
 
@@ -192,7 +218,7 @@ Need a reminder of the commands? Try .\libcal.cmd help, .\libcal.cmd help formul
 
 You give it a time range. By default it only shows Philip Robinson. You get one flat list, one room per line. Each line starts with [FULL] or [PARTIAL]. A saved favorite gets [FAV] after that. There are no section headers, no room ID numbers, and no scores.
 
-FULL rooms come first: fitting favorites in your saved order, then other full rooms. Next come PARTIAL rooms, sorted by the score from your current weights. If a room's score is 0, it is not shown at all. Only [FULL] rows can be booked.
+FULL rooms come first: fitting favorites in your saved order, then other full rooms. Next come PARTIAL rooms, sorted by the score from your current weights. If a room's score is 0, it is not shown at all.
 
 Something like this (shortened example):
 
@@ -203,13 +229,15 @@ Philip Robinson Library | 2026-12-15 | 20:00-22:00
   2 [FULL]    Philip Robinson Library | Level 3 SR331 | free 19:30-22:00
   3 [FULL]    Philip Robinson Library | Level 3 SR333 | free 19:00-22:00
   4 [FULL]    Philip Robinson Library | Level 3 SR334 | free 19:00-22:00
-  5 [FULL]    Philip Robinson Library | Level 4 SR432 | free 19:00-22:00
+  5 [FULL]    Philip Robinson Library | Level 3 SR432 | free 19:00-22:00
   6 [PARTIAL] Philip Robinson Library | Level 4 SR425 | free 21:00-22:00
 ```
 
-Room 6 only has free time from 21:00 to 22:00, so it is PARTIAL and cannot be booked for the whole 20:00-22:00 slot. Rooms with no free time that day, or a score of 0, do not appear. If one of these rooms were a saved favorite, it would have [FAV] after [FULL] or [PARTIAL], like this: 1 [FULL]    [FAV] Philip Robinson Library | ...
+In this list SR425 is only free from 21:00 to 22:00, so it is PARTIAL. Because this list has FULL rooms, you pick a FULL row and book the whole 20:00-22:00. If SR425 were a saved favorite, it would have [FAV] after [FULL] or [PARTIAL], like this: 1 [FULL]    [FAV] Philip Robinson Library | ...
 
-You pick a [FULL] row, it checks the room is still free, and then it books it. You don't have to sit there and confirm a second time. When the official confirmation page shows up, the terminal prints:
+Now imagine no [FULL] row exists. The list only has PARTIAL rooms. You type the row number of the one you like, and the slider opens for that room. You move the handles to the time you actually want and press Enter. For example, the screen above with SR425's two free blocks ends with you booking 10:30-12:45 on that room even though you first asked for 10:00-12:00. The script re-checks that room's live availability and submits only the displayed time.
+
+When a booking goes through, the official confirmation page shows up and the terminal prints:
 
 ```text
 BOOKING CONFIRMED
@@ -223,6 +251,8 @@ BOOKING CONFIRMED
 Scan the QR code on arrival; cancel from the link in the confirmation email.
 ```
 
+The Time line shows the time that was actually booked. For a [FULL] room that is the range you typed. For a partial room it is the range you confirmed on the slider.
+
 You'll get the usual confirmation email too. Scan the QR code when you show up. If you need to cancel, use the link in that email, because that's the only place LibCal gives you.
 
-For multi-day runs, the final report is one line per date. You'll see confirmed for the ones that worked, no_match if none of the rooms you picked fit, unavailable if they were all taken, skipped_quota if you'd used up that day's allowance, and so on. It keeps whatever it managed to book and won't tack on rooms you didn't ask for just to fill the limit. For rules that run on a timer, the results land in .\libcal.cmd status.
+For rules that run on a timer, the results land in `.\libcal.cmd status`.

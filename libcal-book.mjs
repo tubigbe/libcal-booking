@@ -75,12 +75,17 @@ function resolveDate(input, now = new Date()) {
   return input;
 }
 
-function parseHm(v, label) {
+function parseHm(v, label, { allow24 = false } = {}) {
   const m = /^(\d{2}):(\d{2})$/.exec(String(v ?? ""));
   if (!m) throw new BookError("usage", `${label} must be HH:MM, got "${v}"`);
   const h = Number(m[1]), mi = Number(m[2]);
-  if (h > 23 || mi > 59) throw new BookError("usage", `${label} out of range: "${v}"`);
+  if (mi > 59 || h > (allow24 ? 24 : 23) || (h === 24 && mi !== 0)) throw new BookError("usage", `${label} out of range: "${v}"`);
   return h * 60 + mi;
+}
+
+/** LibCal's duration dropdown uses the next calendar day's 00:00 for a booking that ends at midnight. */
+export function bookingEndStamp(date, end) {
+  return end === "24:00" ? `${addDays(date, 1)} 00:00:00` : `${date} ${end}:00`;
 }
 
 // ---------------------------------------------------------------- args
@@ -164,8 +169,8 @@ export function parseArgs(argv) {
     parseHm(o.start, "--start");
     if (o.mode !== "check") {
       if (o.end === null) throw new BookError("usage", "booking needs --end HH:MM");
-      parseHm(o.end, "--end");
-      if (parseHm(o.end, "--end") <= parseHm(o.start, "--start")) throw new BookError("usage", "--end must be later than --start");
+      parseHm(o.end, "--end", { allow24: true });
+      if (parseHm(o.end, "--end", { allow24: true }) <= parseHm(o.start, "--start")) throw new BookError("usage", "--end must be later than --start");
     }
   }
   return o;
@@ -274,7 +279,7 @@ function prepareJs(o, date, start, end, res) {
   let booking = add.bookings[0];
 
   // 3) If needed, change the end time through the page dropdown (updatePendingBookingDuration).
-  const wantEnd = DATE + ' ' + END + ':00';
+  const wantEnd = ${JSON.stringify(bookingEndStamp(date, end))};
   if (booking.end !== wantEnd) {
     try {
       if (typeof updatePendingBookingsFromData === 'function') updatePendingBookingsFromData([booking]);
