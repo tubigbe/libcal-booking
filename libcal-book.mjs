@@ -1,6 +1,6 @@
-// SCRIPT: REUSABLE | 用途: LibCal 自动预订（驱动本机 Edge，agent 调用即真订） | 怎么跑: node "D:/deepseek_harness/tools/libcal-space/libcal-book.mjs" --id 10999 --date today --start 22:00 --end 22:15 | 何时重跑: 每次订房；退出码 2/3/5 见 --help
+// SCRIPT: REUSABLE | Purpose: real LibCal bookings through local Edge; an agent call submits the booking | Use: node "D:/deepseek_harness/tools/libcal-space/libcal-book.mjs" --id 10999 --date today --start 22:00 --end 22:15 | Rerun: every booking; see --help for exit codes 2/3/5
 /**
- * LibCal auto-book (writes a real reservation) — Newcastle University Library.
+ * LibCal auto-book (writes a real reservation) - Newcastle University Library.
  *
  * Why a real browser: LibCal booking needs an authenticated NCL SAML SSO session
  * plus one-shot tokens/checksums, so plain HTTP replay is impossible. This script
@@ -85,7 +85,7 @@ function parseHm(v, label) {
 
 // ---------------------------------------------------------------- args
 
-const HELP = `LibCal auto-book (real reservation) — drives the local Microsoft Edge over CDP.
+const HELP = `LibCal auto-book (real reservation) - drives the local Microsoft Edge over CDP.
 
 Usage:
   # one-time: bring your Edge login state into the dedicated profile
@@ -190,7 +190,7 @@ const AUTH_JS = `(() => {
 })()`;
 const isAuthed = (a) => !!(a && (a.patron || a.logout));
 
-/** 在页面里跑：找目标时段的资源信息（房间 id / 座位 id / gid / lid） */
+/** Runs in the page: find the resource details (room id, seat id, gid, lid) for the target slot. */
 function locateJs(o, date, start) {
   return `(() => {
   const LID = ${o.lid}, KIND = ${JSON.stringify(o.kind)}, ID = ${JSON.stringify(String(o.id ?? ""))},
@@ -218,15 +218,15 @@ function locateJs(o, date, start) {
 })()`;
 }
 
-/** 下拉里可选的结束时间（供报错时给出提示） */
+/** End times offered by the dropdown. Used only to give a better error. */
 function optionsJs() {
   return `(() => (window.pendingRoomBookings||[]).map(x => ({ id: x.id, start: String(x.start), end: String(x.end),
     options: (x.options||[]).map(o => String(o)) })))()`;
 }
 
 /**
- * 核心：现拉网格拿新 checksum → add（→ 可选 update 结束时间）
- * 全程在页面内 fetch，cookie/会话自动带上。
+ * Core flow: fetch a fresh grid for a new checksum, then add the slot, then optionally update its end time.
+ * Every request runs inside the page, so the browser sends cookies and session state.
  */
 function prepareJs(o, date, start, end, res) {
   return `(async () => {
@@ -243,7 +243,7 @@ function prepareJs(o, date, start, end, res) {
     try { return JSON.parse(t); } catch { return { __status: r.status, __text: t.slice(0, 240) }; }
   };
 
-  // 1) 现拉网格
+  // 1) Fetch a fresh grid.
   const grid = await post('/spaces/availability/grid', [
     ['lid', String(LID)], ['gid', '0'], ['eid', '-1'],
     ['seat', KIND === 'seat' ? '1' : '0'], ['seatId', '0'], ['zone', '0'], ['filters', ''],
@@ -260,7 +260,7 @@ function prepareJs(o, date, start, end, res) {
     return { error: 'slot-unavailable', wanted: { id: wantId, start: wantStart }, available: near };
   }
 
-  // 2) 加入待提交清单
+  // 2) Add the slot to the pending cart.
   const addReq = [
     ['add[eid]', String(EID ?? '')], ['add[seat_id]', String(SEAT ?? '')], ['add[gid]', String(GID ?? '')],
     ['add[lid]', String(LID)], ['add[start]', slot.start.replace(':00:00', ':00').replace(/(:\\d\\d):00$/, '$1')],
@@ -273,7 +273,7 @@ function prepareJs(o, date, start, end, res) {
   }
   let booking = add.bookings[0];
 
-  // 3) 需要的话改结束时间：驱动页面自己的下拉框（走 updatePendingBookingDuration）
+  // 3) If needed, change the end time through the page dropdown (updatePendingBookingDuration).
   const wantEnd = DATE + ' ' + END + ':00';
   if (booking.end !== wantEnd) {
     try {
@@ -326,8 +326,8 @@ const PICK_ANY_JS = (lid) => `(() => {
 })()`;
 
 /**
- * 登录专用：从「刚拉下来的网格」里挑第一个空闲槽（不依赖页面缓存事件，避免 checksum 过期），
- * gid 用页面里同 itemId 的资源补齐，缺省按 Study rooms = 3026。
+ * Login helper: pick the first free slot from a freshly fetched grid (not cached page events, which can have stale checksums).
+ * Fill gid from the page resource with the same itemId; default to Study rooms = 3026.
  */
 function loginPickJs(lid, date) {
   return `(async () => {
@@ -342,7 +342,7 @@ function loginPickJs(lid, date) {
   const slot = grid.slots.find(s => !s.className && new Date(s.start.replace(' ', 'T')).getTime() > minT);
   if (!slot) return { error: 'no-free-slot' };
 
-  // 用页面里的资源补 gid / seatId（拿不到就用默认值）
+  // Fill gid and seatId from page resources. Use defaults if they are missing.
   let gid = 3026, seatId = null, eid = slot.itemId;
   try {
     const fc = getCurrentTimelineInstance(${lid});
@@ -414,7 +414,7 @@ export async function withBrowser(o, fn) {
   }
 }
 
-/** 打开「表单页 → 可用性页」并等网格就绪（顺序不能反） */
+/** Open the form page, then the availability page, and wait for the grid. The order matters. */
 async function openGrid(o, date, { port, headed }) {
   const cdp = await connectTab(port, formUrl(o, date));
   for (let i = 0; i < 50; i += 1) {

@@ -7,20 +7,20 @@ import {
   fetchResourceHtml, fetchGrid, parseResources, collectAvailability, resolveLocation, resolveDate,
   londonDate, addDays, windowEndsOn, ceilToSlot, LibCalError,
 } from './libcal-space.mjs';
-import { parseClock, formatClock, validateRequest, rankSpaces, summarizeRanking, spaceKey } from './libcal-rank.mjs';
+import { parseClock, formatClock, validateRequest, rankSpaces, spaceKey, DEFAULT_WEIGHTS, normalizeWeights } from './libcal-rank.mjs';
 import {
   POLICY, StoreError, getStateDir, newId, loadPrefs, savePrefs, addFavorite, removeFavorite, moveFavorite,
   readLedger, readRuns, appendLedger, appendRun, deriveReservations, reservationState, quotaSummary,
   unresolvedReservations, checkQuota, appendResolution, acquireLock,
 } from './libcal-store.mjs';
-import { renderHome, renderHelp, renderResults, renderFavorites, renderStatus, renderRules, windowsText } from './libcal-ui.mjs';
+import { renderHome, renderHelp, renderResults, visibleRows, publicRows, renderFormula, renderFavorites, renderStatus, renderRules } from './libcal-ui.mjs';
 import { parseArgs as parseBookArgs, withBrowser, runWithPort, BookError, login, bootstrap } from './libcal-book.mjs';
 import {
   parseWeekdays, parseDateRange, expandDateRange, weekdayOf, londonNowParts, expandTargetDates, makeRule,
   registerRuleTask, changeRuleTask,
 } from './libcal-auto.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 const CAPACITY_VALUES = { any: 0, '3': 1, '4': 2, '6': 3, '8': 4 };
 const WEEKDAY_LABEL = { sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat' };
 
@@ -129,10 +129,12 @@ async function rankFor({ date, start, end, scope, prefs, now = new Date() }) {
   const floor = date === today ? ceilToSlot(londonNowMinutes(now)) : null;
   const spaces = await loadDay({ date, scope });
   const favorites = prefs.favorites.map((f) => spaceKey(f));
-  const rows = rankSpaces({ spaces, favorites, request: { start: startMin, end: endMin }, nowMinutes: floor });
+  const rows = rankSpaces({ spaces, favorites, request: { start: startMin, end: endMin }, nowMinutes: floor, weights: prefs.weights });
   const known = new Set(spaces.map((s) => s.key));
-  const stale = prefs.favorites.filter((f) => !known.has(spaceKey(f)));
-  const req = { date, start: startMin, end: endMin, duration: endMin - startMin, startText: formatClock(startMin), endText: formatClock(endMin) };
+  const lids = new Set(scope.locations.map((l) => l.lid));
+  const stale = prefs.favorites.filter((f) => f.kind === scope.kind && lids.has(Number(f.location)) && !known.has(spaceKey(f)));
+  const locationLabel = scope.locations.length === 1 ? (scope.locations[0].short || scope.locations[0].name) : scope.locations.map((l) => l.short || l.name).join(', ');
+  const req = { date, start: startMin, end: endMin, duration: endMin - startMin, startText: formatClock(startMin), endText: formatClock(endMin), locationLabel };
   return { date, req, rows, spaces, scope, stale };
 }
 
@@ -183,7 +185,7 @@ function exitForBookError(err) {
 // ---------------------------------------------------------------- book
 
 function parseBookCli(argv) {
-  const o = { date: null, from: null, to: null, kind: null, capacity: null, location: null, explain: false, json: false, select: null, dryRun: false };
+  const o = { date: null, from: null, to: null, kind: null, capacity: null, location: null, json: false, select: null, dryRun: false };
   const rest = [...argv];
   const need = (f) => { if (!rest.length) usage(f + ' needs a value.'); return rest.shift(); };
   while (rest.length) {
@@ -196,7 +198,6 @@ function parseBookCli(argv) {
       case '--capacity': o.capacity = need(f); break;
       case '--location': case '-l': o.location = need(f); break;
       case '--select': o.select = need(f); break;
-      case '--explain': o.explain = true; break;
       case '--json': o.json = true; break;
       case '--dry-run': o.dryRun = true; break;
       case '-h': case '--help': o.help = true; break;
@@ -228,18 +229,22 @@ async function cmdBook(argv) {
   try { result = await rankFor({ date, start: o.from, end: o.to, scope, prefs, now }); }
   catch (err) { if (err instanceof LibCalError || err instanceof CliError) throw err; usage(err.message); }
   const { rows, req } = result;
-  if (o.json && o.select == null) { print(JSON.stringify({ request: req, rows }, null, 2)); return 0; }
-  print(renderResults(rows, req, { explain: o.explain }));
-  if (result.stale.length) print('\nNote: ' + result.stale.length + ' saved favorite(s) were not found in this scope/date; they were ignored (use libcal favorites).');
-  const summary = summarizeRanking(rows);
-  if (!rows.length) return 3;
-  if (!o.json) print('\n' + summary.fullMatches + ' full match(es), ' + summary.favoriteMatches + ' from favorites.');
+  const listed = visibleRows(rows);
+  if (o.json && o.select == null) {
+    print(JSON.stringify({ request: { date: req.date, location: req.locationLabel, start: req.startText, end: req.endText }, rooms: publicRows(rows) }, null, 2));
+    return 0;
+  }
+  if (!o.json) {
+    print(renderResults(rows, req, { locationLabel: req.locationLabel }));
+    if (result.stale.length) print('\nNote: ' + result.stale.length + ' saved favorite(s) were not found in this scope/date; they were ignored (use libcal favorites).');
+  }
+  if (!listed.length) return 3;
   let chosen = null;
   if (o.select != null) {
     const n = Number(o.select);
-    if (!Number.isInteger(n) || n < 1 || n > rows.length) usage('--select must be a listed row number.');
-    if (!rows[n - 1].full) usage('Row ' + n + ' does not cover the whole requested interval and cannot be booked. Choose a FULL row.');
-    chosen = rows[n - 1];
+    if (!Number.isInteger(n) || n < 1 || n > listed.length) usage('--select must be a listed row number.');
+    if (!listed[n - 1].full) usage('Row ' + n + ' does not cover the whole requested interval and cannot be booked. Choose a [FULL] row.');
+    chosen = listed[n - 1];
   } else if (!isInteractive()) {
     return 0;
   } else {
@@ -249,9 +254,9 @@ async function cmdBook(argv) {
       const parts = answer.split(/\s+/);
       if (parts[0] === 'f') {
         const n = Number(parts[1]);
-        if (!Number.isInteger(n) || n < 1 || n > rows.length) { print('Pick a row number shown above.'); continue; }
-        const saved = await favoriteFromRow(prefs, rows[n - 1]); prefs = saved.prefs; savePrefs(prefs);
-        print((saved.added ? 'Saved favorite: ' : 'Already a favorite, refreshed: ') + rows[n - 1].space.name);
+        if (!Number.isInteger(n) || n < 1 || n > listed.length) { print('Pick a row number shown above.'); continue; }
+        const saved = await favoriteFromRow(prefs, listed[n - 1]); prefs = saved.prefs; savePrefs(prefs);
+        print((saved.added ? 'Saved favorite: ' : 'Already a favorite, refreshed: ') + listed[n - 1].space.name);
         continue;
       }
       if (parts[0] === 'r') {
@@ -266,9 +271,9 @@ async function cmdBook(argv) {
         continue;
       }
       const n = Number(answer);
-      if (!Number.isInteger(n) || n < 1 || n > rows.length) { print('Enter a row number, or f N / r N / m A B / q.'); continue; }
-      if (!rows[n - 1].full) { print('That room does not fit the whole interval; choose a FULL row or start a new query with another time.'); continue; }
-      chosen = rows[n - 1]; break;
+      if (!Number.isInteger(n) || n < 1 || n > listed.length) { print('Enter a row number, or f N / r N / m A B / q.'); continue; }
+      if (!listed[n - 1].full) { print('That room does not cover the whole time range. Pick a [FULL] row or start a new query with another time.'); continue; }
+      chosen = listed[n - 1]; break;
     }
   }
   const booking = await bookChosen(chosen.space, date, req.startText, req.endText, { dryRun: o.dryRun, source: 'interactive' });
@@ -362,6 +367,31 @@ async function cmdSetup(argv) {
   savePrefs(prefs);
   print('Defaults saved: ' + prefs.defaults.locations.join(',') + ' | ' + prefs.defaults.kind + ' | capacity ' + prefs.defaults.capacity);
   return 0;
+}
+
+async function cmdFormula(argv = []) {
+  let prefs = loadPrefs();
+  const action = String(argv[0] ?? 'show').toLowerCase();
+  if (action === '-h' || action === '--help') { print(renderHelp('formula')); return 0; }
+  if (action === 'show' || action === 'list') { print(renderFormula(prefs.weights)); return 0; }
+  if (action === 'reset') {
+    prefs.weights = { ...DEFAULT_WEIGHTS };
+    savePrefs(prefs);
+    print('Formula reset to defaults.\n\n' + renderFormula(prefs.weights));
+    return 0;
+  }
+  if (action === 'set') {
+    const parts = argv.slice(1).flatMap((x) => String(x).split(/[,\s]+/)).filter(Boolean);
+    if (parts.length !== 3) usage('Usage: libcal formula set LONGEST TOTAL NEAR   (three weights, e.g. 0.7 0.2 0.1)');
+    let weights;
+    try { weights = normalizeWeights({ longest: parts[0], total: parts[1], near: parts[2] }); }
+    catch (err) { usage(err.message); }
+    prefs.weights = weights;
+    savePrefs(prefs);
+    print('Formula updated.\n\n' + renderFormula(weights));
+    return 0;
+  }
+  usage('Unknown formula action "' + action + '". Try: libcal formula [show | set L O P | reset]');
 }
 
 async function cmdStatus(argv) {
@@ -515,7 +545,7 @@ async function bookChosenInPort(space, date, startText, endText, port, { dryRun 
 // ---------------------------------------------------------------- series
 
 function parseSeriesCli(argv) {
-  const o = { from: null, to: null, dates: null, days: null, startDate: null, weekdays: null, rooms: null, favorites: false, dryRun: false, explain: false, kind: null, capacity: null, location: null };
+  const o = { from: null, to: null, dates: null, days: null, startDate: null, weekdays: null, rooms: null, favorites: false, dryRun: false, kind: null, capacity: null, location: null };
   const rest = [...argv];
   const need = (f) => { if (!rest.length) usage(f + ' needs a value.'); return rest.shift(); };
   while (rest.length) {
@@ -530,7 +560,6 @@ function parseSeriesCli(argv) {
       case '--rooms': o.rooms = need(f); break;
       case '--favorites': o.favorites = true; break;
       case '--dry-run': o.dryRun = true; break;
-      case '--explain': o.explain = true; break;
       case '--kind': o.kind = need(f); break;
       case '--capacity': o.capacity = need(f); break;
       case '--location': case '-l': o.location = need(f); break;
@@ -583,7 +612,8 @@ async function cmdSeries(argv) {
   const prefs = loadPrefs();
   const scope = makeScope(o, prefs);
   const ranked = await rankFor({ date: firstBookable, start: formatClock(startMin), end: formatClock(endMin), scope, prefs, now });
-  print(renderResults(ranked.rows, ranked.req, { explain: o.explain }));
+  print(renderResults(ranked.rows, ranked.req, { locationLabel: ranked.req.locationLabel }));
+  const listed = visibleRows(ranked.rows);
   let raw = o.rooms;
   if (raw == null && isInteractive() && !o.favorites) {
     raw = await ask('\nRooms to try each day, in priority order (row numbers, e.g. 1,3; Enter = fitting saved favorites): ', '');
@@ -591,13 +621,13 @@ async function cmdSeries(argv) {
   let selected;
   if (o.favorites || raw === '') {
     selected = ranked.rows.filter((r) => r.full && r.favorite);
-    if (!selected.length) usage('No saved favorite room fits this interval on ' + firstBookable + '. Enter FULL row numbers or save favorites first.');
+    if (!selected.length) usage('No saved favorite room fits this interval on ' + firstBookable + '. Enter [FULL] row numbers or save favorites first.');
   } else {
     if (raw == null) usage('series needs --rooms 1,3 (rows from the first date list) or --favorites.');
     const nums = String(raw).split(',').map((x) => Number(x.trim()));
-    if (!nums.length || nums.some((n) => !Number.isInteger(n) || n < 1 || n > ranked.rows.length)) usage('--rooms expects comma-separated row numbers from the list above.');
-    selected = nums.map((n) => ranked.rows[n - 1]);
-    if (selected.some((r) => !r.full)) usage('Every selected row must be a FULL match on the first target date.');
+    if (!nums.length || nums.some((n) => !Number.isInteger(n) || n < 1 || n > listed.length)) usage('--rooms expects comma-separated row numbers from the list above.');
+    selected = nums.map((n) => listed[n - 1]);
+    if (selected.some((r) => !r.full)) usage('Every selected row must be a [FULL] room on the first target date.');
     selected = [...new Map(selected.map((r) => [r.space.key, r])).values()];
   }
   if (selected.length) {
@@ -617,8 +647,10 @@ async function cmdSeries(argv) {
 
 // ---------------------------------------------------------------- automatic rules
 
-function autoRooms(prefs, kind) {
-  return prefs.favorites.filter((f) => f.kind === kind).map((f) => ({ location: Number(f.location), locationName: f.locationName ?? '', kind: f.kind, id: Number(f.id), name: f.name ?? ('#' + f.id) }));
+function autoRooms(prefs, kind, locationLids) {
+  return prefs.favorites
+    .filter((f) => f.kind === kind && locationLids.has(Number(f.location)))
+    .map((f) => ({ location: Number(f.location), locationName: f.locationName ?? '', kind: f.kind, id: Number(f.id), name: f.name ?? ('#' + f.id) }));
 }
 
 function taskErrorMessage(err) {
@@ -634,7 +666,7 @@ function resolveRule(prefs, selector) {
 }
 
 function parseAutoAdd(argv, prefs) {
-  const o = { roomsFavorites: false, yes: false, kind: null };
+  const o = { roomsFavorites: false, yes: false, kind: null, location: null };
   const rest = [...argv];
   const need = (f) => { if (!rest.length) usage(f + ' needs a value.'); return rest.shift(); };
   while (rest.length) {
@@ -651,6 +683,7 @@ function parseAutoAdd(argv, prefs) {
       case '--rooms-favorites': o.roomsFavorites = true; break;
       case '--yes': case '-y': o.yes = true; break;
       case '--kind': o.kind = need(f); break;
+      case '--location': case '-l': o.location = need(f); break;
       case '-h': case '--help': o.help = true; break;
       default: usage('Unknown auto add option "' + f + '". Try: libcal help auto');
     }
@@ -682,10 +715,10 @@ async function cmdAutoAdd(argv) {
     opts.yes = false;
   }
   if (!opts.roomsFavorites) usage('automatic rules only use saved favorites; pass --rooms-favorites (or run libcal auto add interactively).');
-  const kind = opts.kind ?? prefs.defaults.kind ?? 'room';
-  if (!['room', 'seat'].includes(kind)) usage('--kind accepts room or seat.');
-  const rooms = autoRooms(prefs, kind);
-  if (!rooms.length) usage('No ' + kind + ' favorites saved yet. Run book, then type f N to save rooms first.');
+  const chosenScope = makeScope({ kind: opts.kind ?? prefs.defaults.kind ?? 'room', ...(opts.location ? { location: opts.location } : {}) }, prefs);
+  const kind = chosenScope.kind;
+  const rooms = autoRooms(prefs, kind, new Set(chosenScope.locations.map((l) => l.lid)));
+  if (!rooms.length) usage('No ' + kind + ' favorites saved in ' + chosenScope.locations.map((l) => l.short || l.name).join(', ') + ' yet. Run book, type f N to save rooms, or pass --location to choose another library.');
   let rule;
   try {
     const weekdays = opts.weekdaysRaw ? parseWeekdays(opts.weekdaysRaw) : [];
@@ -800,10 +833,11 @@ async function homeMenu() {
     if (choice === '1' || choice === 'login') rc = await cmdLogin([]);
     else if (choice === '2' || choice === 'book') rc = await cmdBook([]);
     else if (choice === '3' || choice === 'favorites' || choice === 'fav') rc = await cmdFavorites([]);
-    else if (choice === '4' || choice === 'series') rc = await cmdSeries([]);
-    else if (choice === '5' || choice === 'auto') { print(renderRules(loadPrefs().rules)); print('Create one with: libcal auto add'); }
-    else if (choice === '6' || choice === 'status') rc = await cmdStatus([]);
-    else if (choice === '7' || choice === 'help') print(renderHelp(''));
+    else if (choice === '4' || choice === 'formula' || choice === 'weights') rc = await cmdFormula([]);
+    else if (choice === '5' || choice === 'series') rc = await cmdSeries([]);
+    else if (choice === '6' || choice === 'auto') { print(renderRules(loadPrefs().rules)); print('Create one with: libcal auto add'); }
+    else if (choice === '7' || choice === 'status') rc = await cmdStatus([]);
+    else if (choice === '8' || choice === 'help') print(renderHelp(''));
     else if (choice === 'q' || choice === 'quit' || choice === 'exit') return 0;
     else print('Unknown choice. Enter a number from the menu or q to quit.');
     if (rc !== 0) print('(Command exited with code ' + rc + ')');
@@ -832,6 +866,7 @@ export async function main(argv = process.argv.slice(2)) {
       case 'login': return await cmdLogin(args);
       case 'favorites': case 'favourite': case 'favourites': case 'fav': return await cmdFavorites(args);
       case 'setup': return await cmdSetup(args);
+      case 'formula': case 'weights': return await cmdFormula(args);
       case 'series': return await cmdSeries(args);
       case 'auto': return await cmdAuto(args);
       case 'status': return await cmdStatus(args);

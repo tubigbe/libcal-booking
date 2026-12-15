@@ -1,4 +1,4 @@
-# Contributing — two-account collaboration
+# Contributing - two-account collaboration
 
 This directory is its own Git repository. It is **not** the D:\deepseek_harness operations workspace, which has unrelated private material and must never be pushed here. Runtime profiles, cookies, booking ledgers, preferences and backups are ignored and stay local.
 

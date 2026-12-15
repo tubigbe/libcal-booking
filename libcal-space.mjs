@@ -1,6 +1,6 @@
-// SCRIPT: REUSABLE | 用途: 查询 Newcastle University LibCal 图书馆可预订学习空间（单人座位 / 小组研讨间） | 怎么跑: node "D:/deepseek_harness/tools/libcal-space/libcal-space.mjs" --location pr --date today | 何时重跑: 每次查空位；退出码 2/3 说明 LibCal 改版，按 README 重抓契约
+// SCRIPT: REUSABLE | Purpose: read-only query for bookable study spaces at Newcastle University libraries (single seats and group study rooms) | Use: node "D:/deepseek_harness/tools/libcal-space/libcal-space.mjs" --location pr --date today | Rerun: every availability check; exit codes 2/3 mean LibCal changed, recapture the contract
 /**
- * Newcastle University LibCal — bookable study space finder (read-only, never books).
+ * Newcastle University LibCal - bookable study space finder (read-only, never books).
  *
  * All user-facing output is ENGLISH so it renders cleanly in any terminal
  * (no codepage/encoding issues) and is equally readable by a human or an agent.
