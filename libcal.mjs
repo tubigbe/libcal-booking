@@ -1,4 +1,4 @@
-// SCRIPT: REUSABLE | Purpose: single entry for Newcastle LibCal booking, favorites, series and scheduled rules | Run: libcal.cmd or node libcal.mjs help | Rerun: each booking/setup; safe for daily use
+// SCRIPT: REUSABLE | Purpose: single entry for Newcastle LibCal booking, favorites, formula and scheduled rules | Run: libcal.cmd or node libcal.mjs help | Rerun: each booking/setup; safe for daily use
 import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,12 +15,14 @@ import {
 } from './libcal-store.mjs';
 import { renderHome, renderHelp, renderResults, visibleRows, publicRows, renderFormula, renderFavorites, renderStatus, renderRules } from './libcal-ui.mjs';
 import { parseArgs as parseBookArgs, withBrowser, runWithPort, BookError, login, bootstrap } from './libcal-book.mjs';
+import { runTerminalSlider } from './libcal-slider.mjs';
 import {
   parseWeekdays, parseDateRange, expandDateRange, weekdayOf, londonNowParts, expandTargetDates, makeRule,
   registerRuleTask, changeRuleTask,
 } from './libcal-auto.mjs';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
+export const BOOK_QUIT = Symbol('book-quit');
 const CAPACITY_VALUES = { any: 0, '3': 1, '4': 2, '6': 3, '8': 4 };
 const WEEKDAY_LABEL = { sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat' };
 
@@ -212,10 +214,195 @@ async function favoriteFromRow(prefsToUse, row) {
   return { prefs: added.prefs, added: added.added, index: added.index };
 }
 
+function isBackAnswer(value) {
+  const text = String(value ?? '').trim().toLowerCase();
+  return text === 'b' || text === 'back';
+}
+
+function normalizeInteractiveDate(value, now) {
+  let date;
+  try { date = resolveDate(String(value ?? '').trim() || 'today', now); }
+  catch { throw new Error('Date must be today, tomorrow, or YYYY-MM-DD.'); }
+  const today = londonDate(now), last = windowEndsOn(now);
+  if (date < today) throw new Error('Date is in the past: ' + date);
+  if (date > last) throw new Error('Date is outside the 14-day booking window (bookable up to ' + last + ').');
+  return date;
+}
+
+function normalizeInteractiveStart(value, { date, now }) {
+  const start = parseClock(value);
+  if (start % 15) throw new Error('Start and end must be on a 15-minute boundary.');
+  const floor = date === londonDate(now) ? ceilToSlot(londonNowMinutes(now)) : null;
+  if (floor != null && start < floor) throw new Error('The requested start time is already in the past.');
+  return start;
+}
+
+function normalizeInteractiveEnd(value, { start }) {
+  const end = parseClock(value, { allow24: true });
+  validateRequest({ start, end });
+  return end;
+}
+
+function sliderNowMinutes(date, now) {
+  return date === londonDate(now) ? ceilToSlot(londonNowMinutes(now)) : null;
+}
+
+/** Layered time-input prompt. Returns { back: true } to pop one layer, or a validated time. */
+async function readInteractiveTime(defaults, { promptAll = false, askFn, printFn, nowFn }) {
+  let dateRaw = defaults.date ?? null;
+  let fromRaw = defaults.from ?? null;
+  let toRaw = defaults.to ?? null;
+  let dateHint = /^(today|tomorrow|\d{4}-\d{2}-\d{2})$/.test(String(defaults.date ?? '')) ? defaults.date : 'today';
+  let fromHint = defaults.from ?? '';
+  let toHint = defaults.to ?? '';
+  let askDate = promptAll || !dateRaw;
+  let askFrom = promptAll || !fromRaw;
+  let askTo = promptAll || !toRaw;
+  let date, startMin, endMin;
+  for (;;) {
+    for (;;) {
+      if (askDate) {
+        const ans = await askFn('Date [today/tomorrow/YYYY-MM-DD] (Enter = ' + dateHint + ', b = back): ', dateHint);
+        if (isBackAnswer(ans)) return { back: true };
+        dateRaw = ans;
+      }
+      try { date = normalizeInteractiveDate(dateRaw, nowFn()); askDate = false; break; }
+      catch (err) { printFn('Error: ' + err.message); askDate = true; }
+    }
+    for (;;) {
+      if (askFrom) {
+        const question = fromHint ? 'Start time HH:MM (Enter = ' + fromHint + ', b = back): ' : 'Start time HH:MM (b = back): ';
+        const ans = await askFn(question, fromHint);
+        if (isBackAnswer(ans)) return { back: true };
+        fromRaw = ans;
+      }
+      try { startMin = normalizeInteractiveStart(fromRaw, { date, now: nowFn() }); askFrom = false; break; }
+      catch (err) { printFn('Error: ' + err.message); askFrom = true; fromHint = ''; fromRaw = null; }
+    }
+    for (;;) {
+      if (askTo) {
+        const question = toHint ? 'End time HH:MM (Enter = ' + toHint + ', b = back): ' : 'End time HH:MM (b = back): ';
+        const ans = await askFn(question, toHint);
+        if (isBackAnswer(ans)) return { back: true };
+        toRaw = ans;
+      }
+      try { endMin = normalizeInteractiveEnd(toRaw, { start: startMin }); askTo = false; break; }
+      catch (err) { printFn('Error: ' + err.message); askTo = true; toHint = ''; toRaw = null; }
+    }
+    const now = nowFn();
+    const floor = date === londonDate(now) ? ceilToSlot(londonNowMinutes(now)) : null;
+    try { validateRequest({ start: startMin, end: endMin }, { nowMinutes: floor }); }
+    catch (err) {
+      printFn('Error: ' + err.message);
+      askFrom = true; askTo = true; fromHint = ''; toHint = ''; fromRaw = null; toRaw = null;
+      continue;
+    }
+    return { time: { date, from: formatClock(startMin), to: formatClock(endMin), floor } };
+  }
+}
+
+/**
+ * Interactive single-booking session. Row selection only recommends rooms. A FULL row is booked for
+ * the requested interval; when every listed row is PARTIAL, picking one opens the time slider and
+ * only its confirmed [start,end] is booked. Back pops exactly one layer: slider -> list -> time -> caller.
+ */
+export async function runInteractiveBook(o, prefs, deps = {}) {
+  const askFn = deps.ask ?? ask;
+  const printFn = deps.print ?? print;
+  const nowFn = deps.now ?? (() => new Date());
+  const queryFn = deps.query ?? (async (time) => rankFor({ date: time.date, start: time.from, end: time.to, scope: makeScope(o, prefs), prefs, now: nowFn() }));
+  const bookFn = deps.book ?? (async ({ space, date, start, end }) => {
+    const booking = await bookChosen(space, date, start, end, { dryRun: o.dryRun, source: 'interactive' });
+    printFn(renderBookingResult(booking, o.dryRun));
+    return booking;
+  });
+  const sliderFn = deps.runSlider ?? (async (context) => {
+    closeRL();
+    return await runTerminalSlider({ ...context, input, output });
+  });
+  let current = { date: o.date ?? null, from: o.from ?? null, to: o.to ?? null };
+  let firstTime = true;
+  for (;;) {
+    const prompted = await readInteractiveTime(current, { promptAll: !firstTime, askFn, printFn, nowFn });
+    firstTime = false;
+    if (prompted.back) return 0;
+    const time = prompted.time;
+    current = { date: time.date, from: time.from, to: time.to };
+    const result = await queryFn(time);
+    printFn(renderResults(result.rows, result.req, { locationLabel: result.req.locationLabel }));
+    if (result.stale?.length) printFn('\nNote: ' + result.stale.length + ' saved favorite(s) were not found in this scope/date; they were ignored (use libcal favorites).');
+    const listed = visibleRows(result.rows);
+    if (!listed.length) {
+      for (;;) {
+        const answer = String(await askFn('\nb = change time, q = exit: ', '') ?? '').trim().toLowerCase();
+        if (answer === 'b' || answer === 'back') break;
+        if (answer === 'q' || answer === 'quit' || answer === 'exit') return BOOK_QUIT;
+        printFn('Type b to change time or q to exit.');
+      }
+      continue;
+    }
+    const onlyPartial = listed.every((row) => !row.full);
+    let chosen = null;
+    let backToTime = false;
+    for (;;) {
+      const raw = String(await askFn('\nRow number to book, f N = favorite, r N = unfavorite, m A B = reorder, b = change time, q = quit: ', '') ?? '').trim();
+      const answer = raw.toLowerCase();
+      if (!answer) { printFn('Enter a row number, or f N / r N / m A B / b / q.'); continue; }
+      if (answer === 'q' || answer === 'quit' || answer === 'exit') return BOOK_QUIT;
+      if (answer === 'b' || answer === 'back') { backToTime = true; break; }
+      const parts = answer.split(/\s+/);
+      if (parts[0] === 'f') {
+        const n = Number(parts[1]);
+        if (!Number.isInteger(n) || n < 1 || n > listed.length) { printFn('Pick a row number shown above.'); continue; }
+        const saved = await favoriteFromRow(prefs, listed[n - 1]); prefs = saved.prefs; savePrefs(prefs);
+        printFn((saved.added ? 'Saved favorite: ' : 'Already a favorite, refreshed: ') + listed[n - 1].space.name);
+        continue;
+      }
+      if (parts[0] === 'r') {
+        const n = Number(parts[1]);
+        try { const removed = removeFavorite(prefs, n - 1); prefs = removed.prefs; savePrefs(prefs); printFn('Removed favorite: ' + removed.removed.name); }
+        catch (err) { printFn(err.message); }
+        continue;
+      }
+      if (parts[0] === 'm') {
+        try { prefs = moveFavorite(prefs, Number(parts[1]) - 1, Number(parts[2]) - 1); savePrefs(prefs); printFn(renderFavorites(prefs.favorites)); }
+        catch (err) { printFn(err.message || 'Use m FROM TO with saved favorite numbers.'); }
+        continue;
+      }
+      const n = Number(answer);
+      if (!Number.isInteger(n) || n < 1 || n > listed.length) { printFn('Enter a row number, or f N / r N / m A B / b / q.'); continue; }
+      const row = listed[n - 1];
+      if (row.full) {
+        chosen = { space: row.space, date: time.date, start: time.from, end: time.to };
+        break;
+      }
+      if (!onlyPartial) {
+        printFn('That room is [PARTIAL]. Pick a [FULL] row here, or type b to change your time.');
+        continue;
+      }
+      const picked = await sliderFn({
+        space: row.space, date: time.date, request: { start: result.req.start, end: result.req.end },
+        nowMinutes: sliderNowMinutes(time.date, nowFn()), locationName: result.req.locationLabel,
+      });
+      if (picked?.action === 'confirm' && Number.isFinite(picked.start) && Number.isFinite(picked.end)) {
+        chosen = { space: row.space, date: time.date, start: formatClock(picked.start), end: formatClock(picked.end) };
+        break;
+      }
+      if (picked?.action === 'back') { printFn('\nBack to the room list. Nothing booked.'); continue; }
+      if (picked?.action === 'exit') return BOOK_QUIT;
+      if (picked?.action === 'no-free') printFn('That room has no free time left to adjust. Pick another row or type b to change your time.');
+      else printFn('No time was chosen. Pick another row or type b to change your time.');
+    }
+    if (backToTime) continue;
+    if (chosen) { await bookFn(chosen); return 0; }
+  }
+}
+
 async function cmdBook(argv) {
   const o = parseBookCli(argv);
   if (o.help) { print(renderHelp('book')); return 0; }
   let prefs = loadPrefs();
+  if (isInteractive() && o.select == null && !o.json) return await runInteractiveBook(o, prefs);
   if (!o.from || !o.to) {
     if (!isInteractive()) usage('book needs --from HH:MM --to HH:MM (or run libcal.cmd in a terminal for prompts).');
     if (!o.date) o.date = await ask('Date [today/tomorrow/YYYY-MM-DD] (Enter = today): ', 'today');
@@ -239,43 +426,11 @@ async function cmdBook(argv) {
     if (result.stale.length) print('\nNote: ' + result.stale.length + ' saved favorite(s) were not found in this scope/date; they were ignored (use libcal favorites).');
   }
   if (!listed.length) return 3;
-  let chosen = null;
-  if (o.select != null) {
-    const n = Number(o.select);
-    if (!Number.isInteger(n) || n < 1 || n > listed.length) usage('--select must be a listed row number.');
-    if (!listed[n - 1].full) usage('Row ' + n + ' does not cover the whole requested interval and cannot be booked. Choose a [FULL] row.');
-    chosen = listed[n - 1];
-  } else if (!isInteractive()) {
-    return 0;
-  } else {
-    for (;;) {
-      const answer = (await ask('\nRow number to book, f N = favorite, r N = unfavorite, m A B = reorder, q = quit: ', 'q')).trim().toLowerCase();
-      if (!answer || answer === 'q' || answer === 'quit') return 0;
-      const parts = answer.split(/\s+/);
-      if (parts[0] === 'f') {
-        const n = Number(parts[1]);
-        if (!Number.isInteger(n) || n < 1 || n > listed.length) { print('Pick a row number shown above.'); continue; }
-        const saved = await favoriteFromRow(prefs, listed[n - 1]); prefs = saved.prefs; savePrefs(prefs);
-        print((saved.added ? 'Saved favorite: ' : 'Already a favorite, refreshed: ') + listed[n - 1].space.name);
-        continue;
-      }
-      if (parts[0] === 'r') {
-        const n = Number(parts[1]);
-        try { const removed = removeFavorite(prefs, n - 1); prefs = removed.prefs; savePrefs(prefs); print('Removed favorite: ' + removed.removed.name); }
-        catch (err) { print(err.message); }
-        continue;
-      }
-      if (parts[0] === 'm') {
-        try { prefs = moveFavorite(prefs, Number(parts[1]) - 1, Number(parts[2]) - 1); savePrefs(prefs); print(renderFavorites(prefs.favorites)); }
-        catch (err) { print(err.message || 'Use m FROM TO with saved favorite numbers.'); }
-        continue;
-      }
-      const n = Number(answer);
-      if (!Number.isInteger(n) || n < 1 || n > listed.length) { print('Enter a row number, or f N / r N / m A B / q.'); continue; }
-      if (!listed[n - 1].full) { print('That room does not cover the whole time range. Pick a [FULL] row or start a new query with another time.'); continue; }
-      chosen = listed[n - 1]; break;
-    }
-  }
+  if (o.select == null) return 0;
+  const n = Number(o.select);
+  if (!Number.isInteger(n) || n < 1 || n > listed.length) usage('--select must be a listed row number.');
+  if (!listed[n - 1].full) usage('Row ' + n + ' is [PARTIAL]. --select only books a [FULL] row; run libcal book interactively to adjust that room\'s time.');
+  const chosen = listed[n - 1];
   const booking = await bookChosen(chosen.space, date, req.startText, req.endText, { dryRun: o.dryRun, source: 'interactive' });
   print(o.json ? JSON.stringify(booking, null, 2) : renderBookingResult(booking, o.dryRun));
   return 0;
@@ -831,15 +986,15 @@ async function homeMenu() {
     const choice = (await ask('\nChoose: ', 'q')).toLowerCase();
     let rc = 0;
     if (choice === '1' || choice === 'login') rc = await cmdLogin([]);
-    else if (choice === '2' || choice === 'book') rc = await cmdBook([]);
+    else if (choice === '2' || choice === 'book') { rc = await cmdBook([]); if (rc === BOOK_QUIT) return 0; }
     else if (choice === '3' || choice === 'favorites' || choice === 'fav') rc = await cmdFavorites([]);
     else if (choice === '4' || choice === 'formula' || choice === 'weights') rc = await cmdFormula([]);
-    else if (choice === '5' || choice === 'series') rc = await cmdSeries([]);
-    else if (choice === '6' || choice === 'auto') { print(renderRules(loadPrefs().rules)); print('Create one with: libcal auto add'); }
-    else if (choice === '7' || choice === 'status') rc = await cmdStatus([]);
-    else if (choice === '8' || choice === 'help') print(renderHelp(''));
+    else if (choice === '5' || choice === 'auto') { print(renderRules(loadPrefs().rules)); print('Create one with: libcal auto add'); }
+    else if (choice === '6' || choice === 'status') rc = await cmdStatus([]);
+    else if (choice === '7' || choice === 'help') print(renderHelp(''));
     else if (choice === 'q' || choice === 'quit' || choice === 'exit') return 0;
     else print('Unknown choice. Enter a number from the menu or q to quit.');
+    if (rc === BOOK_QUIT) return 0;
     if (rc !== 0) print('(Command exited with code ' + rc + ')');
   }
 }
@@ -859,15 +1014,15 @@ export async function main(argv = process.argv.slice(2)) {
     let args = [...argv];
     if (args[0] === 'help' || args[0] === '--help' || args[0] === '-h') { print(renderHelp(args[1] ?? '')); return 0; }
     if (args[0] === 'version' || args[0] === '--version' || args[0] === '-V') { print('libcal ' + VERSION); return 0; }
-    if (args[0].startsWith('-')) return await cmdBook(args);
+    if (args[0].startsWith('-')) { const rc = await cmdBook(args); return rc === BOOK_QUIT ? 0 : rc; }
     const cmd = args.shift();
     switch (cmd) {
-      case 'book': return await cmdBook(args);
+      case 'book': { const rc = await cmdBook(args); return rc === BOOK_QUIT ? 0 : rc; }
       case 'login': return await cmdLogin(args);
       case 'favorites': case 'favourite': case 'favourites': case 'fav': return await cmdFavorites(args);
       case 'setup': return await cmdSetup(args);
       case 'formula': case 'weights': return await cmdFormula(args);
-      case 'series': return await cmdSeries(args);
+      // Multi-day series remains in this file but its entry points are intentionally hidden.
       case 'auto': return await cmdAuto(args);
       case 'status': return await cmdStatus(args);
       case 'resolve': return await cmdResolve(args);

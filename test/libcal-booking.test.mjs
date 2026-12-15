@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -20,6 +21,11 @@ import {
   parseWeekdays, parseDateRange, expandDateRange, expandTargetDates, makeRule, buildTaskXml, weekdayOf,
 } from '../libcal-auto.mjs';
 import { renderHelp, renderHome, renderResults, renderStatus, renderRules, renderFavorites, visibleRows, publicRows, renderFormula } from '../libcal-ui.mjs';
+import {
+  SLIDER_STEP, SLIDER_MAX_MINUTES, sliderBlocks, createSliderState, adjustSlider, renderSlider, sliderKeyAction, formatDuration, runTerminalSlider,
+} from '../libcal-slider.mjs';
+import { VERSION, BOOK_QUIT, runInteractiveBook } from '../libcal.mjs';
+import { parseArgs as parseBookArgs, bookingEndStamp } from '../libcal-book.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const entry = join(here, '..', 'libcal.mjs');
@@ -305,11 +311,15 @@ test('ranking UI is one flat list with status first, no scores or ids, and hides
 
 test('English help and home menu expose formula control, and formula display has no room scores', () => {
   const help = renderHelp('');
-  for (const phrase of ['quick start', 'First time', 'libcal login', 'f 2', 'formula', 'series', 'auto add']) assert.ok(help.includes(phrase), phrase);
+  for (const phrase of ['quick start', 'First time', 'libcal login', 'f 2', 'formula', 'auto add', 'time slider', 'Esc or b', 'one layer']) assert.ok(help.includes(phrase), phrase);
   assert.ok(!help.includes('--explain'));
+  assert.ok(!help.includes('series') && !renderHelp('book').includes('series'), 'hidden series is not advertised');
   assert.match(renderHelp('auto'), /--offsets 14-14/);
   assert.match(renderHelp('formula'), /libcal formula set 0\.7 0\.2 0\.1/);
-  assert.match(renderHome(), /Login[\s\S]*Book[\s\S]*Formula[\s\S]*Help/);
+  const home = renderHome();
+  assert.match(home, /Login[\s\S]*Book[\s\S]*Formula[\s\S]*Help/);
+  assert.ok(!home.includes('Series'), 'hidden series has no home menu row');
+  assert.match(home, /5  Auto[\s\S]*6  Status[\s\S]*7  Help/);
   assert.match(renderFavorites([]), /No favorites yet/);
   const weights = renderFormula({ longest: 0.8, total: 0.2, near: 0 });
   assert.match(weights, /longest free block.*0\.8/);
@@ -329,7 +339,8 @@ test('single CLI entry: help/version/status/setup work offline and use only the 
   const dir = temp();
   try {
     let r = cli(['--version'], dir);
-    assert.equal(r.status, 0); assert.match(r.stdout, /^libcal 1\.1\.0/);
+    assert.equal(r.status, 0); assert.match(r.stdout, /^libcal 1\.2\.0/);
+    assert.equal(VERSION, '1.2.0');
     r = cli(['help'], dir);
     assert.equal(r.status, 0); assert.match(r.stdout, /LibCal quick start/); assert.match(r.stdout, /libcal login/);
     r = cli([], dir);
@@ -431,5 +442,408 @@ test('auto list follows saved rules without touching Task Scheduler; auto add wi
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).rules, [], 'explicit location preview still saves nothing without --yes');
     r = cli(['auto', 'add', '--from', '10:00', '--to', '12:00', '--dates', '2026-12-15..2026-12-16', '--at', '2020-01-01T07:00', '--rooms-favorites'], dir);
     assert.equal(r.status, 1); assert.match(r.stderr, /future/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- partial-room time slider
+
+const FIXED_NOW = new Date('2026-12-15T12:00:00Z');
+
+function scriptedAsk(answers) {
+  const calls = [];
+  const fn = async (question, fallback = '') => {
+    calls.push({ question, fallback });
+    if (!answers.length) throw new Error('Unexpected prompt: ' + question);
+    const next = answers.shift();
+    const raw = typeof next === 'function' ? next(question, fallback) : next;
+    const text = String(raw ?? '').trim();
+    return text === '' ? fallback : text;
+  };
+  fn.calls = calls;
+  fn.left = () => answers.length;
+  return fn;
+}
+
+function scriptedPrint() {
+  const chunks = [];
+  const fn = (text = '') => { chunks.push(String(text)); };
+  fn.text = () => chunks.join('\n');
+  return fn;
+}
+
+function flowResult(time, spacesSpec) {
+  const start = parseClock(time.from), end = parseClock(time.to);
+  const rows = rankSpaces({ spaces: spacesSpec, request: { start, end } });
+  return {
+    rows, stale: [],
+    req: { date: time.date, start, end, duration: end - start, startText: time.from, endText: time.to, locationLabel: 'Philip Robinson Library' },
+  };
+}
+
+function partialInventory() {
+  return [
+    space(101, 'Part A', [[540, 690]]),
+    space(102, 'Split B', [[600, 630], [660, 690]]),
+    space(103, 'Late C', [[720, 780]]),
+    space(104, 'Nothing D', []),
+  ];
+}
+
+test('slider blocks follow real day availability, drop the past, merge touching gaps and ignore short fragments', () => {
+  assert.equal(SLIDER_STEP, 15);
+  assert.equal(SLIDER_MAX_MINUTES, 240);
+  assert.deepEqual(sliderBlocks([[600, 630], [690, 720], [540, 570]], {}), [
+    { start: 540, end: 570 }, { start: 600, end: 630 }, { start: 690, end: 720 },
+  ]);
+  assert.deepEqual(sliderBlocks([[540, 600], [600, 660], [660, 690]], {}), [{ start: 540, end: 690 }], 'touching windows are one continuous block');
+  assert.deepEqual(sliderBlocks([[540, 690]], { nowMinutes: 627 }), [{ start: 630, end: 690 }], 'today is clipped to the next usable 15-minute slot');
+  assert.deepEqual(sliderBlocks([[540, 555], [600, 609]], { nowMinutes: 700 }), [], 'past time and fragments under 15 minutes vanish');
+  assert.deepEqual(sliderBlocks([], {}), []);
+});
+
+test('slider starts from the most relevant overlap in that room and caps the initial range at 4 hours', () => {
+  const request = { start: 1200, end: 1320 }; // 20:00-22:00
+  const fav = createSliderState([[540, 660], [720, 840], [1200, 1380]], request);
+  assert.deepEqual(fav.blocks.map((b) => [b.start, b.end]), [[540, 660], [720, 840], [1200, 1380]]);
+  assert.equal(fav.blockIndex, 2);
+  assert.equal(fav.start, 1200);
+  assert.equal(fav.end, 1320);
+  assert.equal(fav.active, 'start');
+  assert.equal(fav.maxMinutes, 240);
+  const twoOverlaps = createSliderState([[540, 630], [660, 780]], request);
+  assert.equal(twoOverlaps.blockIndex, 1, 'longer overlap wins even if another block starts earlier');
+  const outsideNear = createSliderState([[1080, 1200]], request);
+  assert.deepEqual({ start: outsideNear.start, end: outsideNear.end }, { start: 1080, end: 1200 }, 'no overlap: show nearest block, here the side before the request');
+  const longOutside = createSliderState([[480, 1140]], request);
+  assert.deepEqual({ start: longOutside.start, end: longOutside.end }, { start: 900, end: 1140 }, 'nearest 4 hours of a long block before the request');
+  const after = createSliderState([[600, 900]], { start: 480, end: 540 });
+  assert.deepEqual({ start: after.start, end: after.end }, { start: 600, end: 840 }, 'a long block after the request starts from its nearest 4 hours');
+  assert.deepEqual(sliderBlocks([[0, 1440]], { nowMinutes: 1440 }), []);
+  assert.equal(createSliderState([], request), null);
+});
+
+test('slider handles move in 15-minute steps and enforce both the 4-hour ceiling and a 15-minute minimum', () => {
+  const request = { start: 780, end: 840 }; // 13:00-14:00 inside 08:00-14:00
+  const block = [[480, 840]];
+  let s = createSliderState(block, request);
+  assert.deepEqual({ start: s.start, end: s.end, active: s.active }, { start: 780, end: 840, active: 'start' });
+  for (let i = 0; i < 20; i += 1) s = adjustSlider(s, 'left');
+  assert.deepEqual({ start: s.start, end: s.end }, { start: 600, end: 840 }, 'start stops when the range reaches 240 minutes');
+  assert.equal(s.end - s.start, 240);
+  assert.equal(adjustSlider(s, 'left'), s, 'further left is a no-op at the 4-hour ceiling');
+  for (let i = 0; i < 20; i += 1) s = adjustSlider(s, 'right');
+  assert.deepEqual({ start: s.start, end: s.end }, { start: 825, end: 840 }, 'start can approach end but keeps at least 15 minutes');
+  assert.equal(adjustSlider(s, 'right'), s);
+  s = adjustSlider(s, 'tab');
+  assert.equal(s.active, 'end');
+  for (let i = 0; i < 20; i += 1) s = adjustSlider(s, 'left');
+  assert.deepEqual({ start: s.start, end: s.end }, { start: 825, end: 840 });
+  s = createSliderState(block, { start: 480, end: 540 });
+  s = adjustSlider(s, 'tab');
+  for (let i = 0; i < 30; i += 1) s = adjustSlider(s, 'right');
+  assert.deepEqual({ start: s.start, end: s.end }, { start: 480, end: 720 }, 'end stops at start + 240 minutes');
+  for (let i = 0; i < 30; i += 1) s = adjustSlider(s, 'left');
+  assert.deepEqual({ start: s.start, end: s.end }, { start: 480, end: 495 }, 'end cannot meet or pass start');
+  assert.equal(formatDuration(15), '15m');
+  assert.equal(formatDuration(90), '1h 30m');
+  assert.equal(formatDuration(240), '4h 00m');
+});
+
+test('slider range never crosses a gap, switching blocks selects only one side, and all reachable ranges stay valid', () => {
+  const request = { start: 540, end: 600 }; // 09:00-10:00
+  const windows = [[480, 660], [780, 840]];
+  let s = createSliderState(windows, request);
+  assert.equal(s.blockIndex, 0);
+  assert.deepEqual({ start: s.start, end: s.end }, { start: 540, end: 600 });
+  const seen = [];
+  const actions = ['right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'left', 'tab', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'left', 'left', 'left', 'left', 'left', 'left', 'left', 'left', 'left'];
+  for (const action of actions) {
+    s = adjustSlider(s, action);
+    const block = s.blocks[s.blockIndex];
+    assert.ok(s.start >= block.start && s.end <= block.end, 'stays inside the chosen free block');
+    assert.ok(s.start % 15 === 0 && s.end % 15 === 0, 'stays on 15-minute boundaries');
+    assert.ok(s.end - s.start >= 15 && s.end - s.start <= 240, 'duration stays 15..240 minutes');
+    seen.push([s.start, s.end]);
+  }
+  assert.ok(seen.every(([a, b]) => b <= 660), 'never steps into the gap or the other block');
+  const beforeSwitch = s;
+  const switched = adjustSlider(s, 'next-block');
+  assert.equal(switched.blockIndex, 1);
+  assert.ok(switched.start >= 780 && switched.end <= 840);
+  assert.equal(adjustSlider(switched, 'next-block'), switched, 'last block has no next block');
+  assert.deepEqual({ start: switched.start, end: switched.end }, { start: 780, end: 840 });
+  const onlyOneSide = [beforeSwitch, switched];
+  for (const cur of onlyOneSide) {
+    const b = cur.blocks[cur.blockIndex];
+    assert.ok(!(cur.start < 660 && cur.end > 780), 'a confirmed range can never include both disconnected sides');
+    assert.ok(cur.start >= b.start && cur.end <= b.end);
+  }
+  const back = adjustSlider(switched, 'prev-block');
+  assert.equal(back.blockIndex, 0);
+  assert.equal(adjustSlider(createSliderState(windows, request), 'prev-block').blockIndex, 0);
+  assert.equal(adjustSlider(null, 'right'), null);
+});
+
+test('slider screen is plain ASCII English with both handles, active side, free blocks and controls', () => {
+  const room = space(301, 'Level 4 SR425', [[540, 750], [780, 900]], { locationName: 'Philip Robinson Library' });
+  let s = createSliderState(room.windows, { start: 600, end: 720 });
+  let text = renderSlider(s, { space: room, date: '2026-12-15' });
+  assert.match(text, /^Adjust your booking time/);
+  assert.match(text, /Philip Robinson Library \| Level 4 SR425 \| 2026-12-15/);
+  assert.match(text, /Your original request: 10:00-12:00/);
+  assert.match(text, /Free blocks that day \(choose one; one booking cannot cross a gap\):/);
+  assert.match(text, /^  > 1  09:00-12:30   current block$/m);
+  assert.match(text, /^    2  13:00-15:00$/m);
+  assert.match(text, /start: 10:00 \[active\]\s+end: 12:00\s+length: 2h 00m \(max 4h\)/);
+  assert.ok(text.includes('[') && text.includes(']') && text.includes('='), 'draws both handles and the selected span');
+  assert.match(text, /Left\/Right: move the active handle by 15 min/);
+  assert.match(text, /Up\/Down: choose another free block/);
+  assert.match(text, /Enter: book this time/);
+  assert.match(text, /Esc or b: back to the room list \(nothing booked\)/);
+  assert.doesNotMatch(text, /[^\x00-\x7F]/);
+  s = adjustSlider(s, 'right');
+  s = adjustSlider(s, 'tab');
+  s = adjustSlider(s, 'right');
+  text = renderSlider(s, { space: room, date: '2026-12-15' });
+  assert.match(text, /start: 10:15\s+end: 12:15 \[active\]\s+length: 2h 00m/);
+  s = adjustSlider(s, 'next-block');
+  text = renderSlider(s, { space: room, date: '2026-12-15' });
+  assert.match(text, /^    1  09:00-12:30$/m);
+  assert.match(text, /^  > 2  13:00-15:00   current block$/m);
+  assert.match(text, /start: 13:00 \[active\]/);
+  assert.equal(sliderKeyAction('', { name: 'left' }), 'left');
+  assert.equal(sliderKeyAction('', { name: 'right' }), 'right');
+  assert.equal(sliderKeyAction('\t', { name: 'tab' }), 'tab');
+  assert.equal(sliderKeyAction('', { name: 'up' }), 'prev-block');
+  assert.equal(sliderKeyAction('', { name: 'down' }), 'next-block');
+  assert.equal(sliderKeyAction('\r', { name: 'return' }), 'confirm');
+  assert.equal(sliderKeyAction('', { name: 'escape' }), 'back');
+  assert.equal(sliderKeyAction('b', { name: 'b' }), 'back');
+  assert.equal(sliderKeyAction('\u0003', { name: 'c', ctrl: true }), 'exit');
+  assert.equal(sliderKeyAction('x', { name: 'x' }), null);
+});
+
+test('only-partial results: picking a row opens the slider, nothing books before confirmation, and the adjusted time is booked', async () => {
+  const queryCalls = [];
+  const sliderCalls = [];
+  const booked = [];
+  const print = scriptedPrint();
+  const ask = scriptedAsk(['1']);
+  const runSlider = async (ctx) => {
+    sliderCalls.push(ctx);
+    assert.equal(booked.length, 0, 'selecting a PARTIAL row is not a booking');
+    assert.equal(ctx.space.name, 'Part A');
+    assert.equal(ctx.date, '2026-12-16');
+    assert.deepEqual(ctx.request, { start: 600, end: 720 });
+    assert.equal(ctx.nowMinutes, null);
+    assert.equal(ctx.locationName, 'Philip Robinson Library');
+    let s = createSliderState(ctx.space.windows, ctx.request, { nowMinutes: ctx.nowMinutes });
+    assert.deepEqual({ start: s.start, end: s.end }, { start: 600, end: 690 }, 'initial slider preview uses real free overlap');
+    s = adjustSlider(s, 'left');
+    return { action: 'confirm', start: s.start, end: s.end };
+  };
+  const rc = await runInteractiveBook(
+    { date: '2026-12-16', from: '10:00', to: '12:00' },
+    { favorites: [] },
+    {
+      ask, print, now: () => FIXED_NOW,
+      query: async (time) => { queryCalls.push(time); return flowResult(time, partialInventory()); },
+      runSlider, book: async (choice) => { booked.push(choice); },
+    },
+  );
+  assert.equal(rc, 0);
+  assert.equal(ask.left(), 0);
+  assert.equal(queryCalls.length, 1);
+  assert.deepEqual(queryCalls[0], { date: '2026-12-16', from: '10:00', to: '12:00', floor: null });
+  assert.equal(sliderCalls.length, 1);
+  assert.equal(booked.length, 1);
+  assert.equal(booked[0].space.name, 'Part A');
+  assert.equal(booked[0].date, '2026-12-16');
+  assert.deepEqual({ start: booked[0].start, end: booked[0].end }, { start: '09:45', end: '11:30' }, 'books the user-adjusted real range, not the original request');
+  assert.match(print.text(), /\[PARTIAL\][^\n]*Part A/);
+  assert.ok(!print.text().includes('BOOKING CONFIRMED'), 'flow only hands confirmed range to the booking function');
+});
+
+test('one back pops one layer: slider -> same room list -> prefilled time -> new query; bad input re-prompts in place', async () => {
+  const queryCalls = [];
+  const sliderCalls = [];
+  const booked = [];
+  const print = scriptedPrint();
+  const ask = scriptedAsk([
+    '2026-12-16', '10:00', '10:10', '12:00',
+    '1', 'b',
+    '', '11:00', '12:30',
+    '1',
+  ]);
+  const runSlider = async (ctx) => {
+    sliderCalls.push(ctx);
+    assert.equal(booked.length, 0, 'back from the slider must not book');
+    if (sliderCalls.length === 1) return { action: 'back' };
+    const s = createSliderState(ctx.space.windows, ctx.request, { nowMinutes: ctx.nowMinutes });
+    return { action: 'confirm', start: s.start, end: s.end };
+  };
+  const rc = await runInteractiveBook({}, { favorites: [] }, {
+    ask, print, now: () => FIXED_NOW,
+    query: async (time) => { queryCalls.push(time); return flowResult(time, partialInventory()); },
+    runSlider, book: async (choice) => { booked.push(choice); },
+  });
+  assert.equal(rc, 0);
+  assert.equal(ask.left(), 0);
+  assert.equal(sliderCalls.length, 2, 'first partial selection opened slider, back returned to the same list, second selection opened it again');
+  assert.deepEqual(sliderCalls[0].request, { start: 600, end: 720 });
+  assert.deepEqual(sliderCalls[1].request, { start: 660, end: 750 });
+  assert.equal(queryCalls.length, 2);
+  assert.deepEqual(queryCalls[0], { date: '2026-12-16', from: '10:00', to: '12:00', floor: null });
+  assert.deepEqual(queryCalls[1], { date: '2026-12-16', from: '11:00', to: '12:30', floor: null });
+  assert.equal(ask.calls[0].fallback, 'today');
+  assert.deepEqual([ask.calls[3].fallback, ask.calls[6].fallback, ask.calls[7].fallback, ask.calls[8].fallback], ['', '2026-12-16', '10:00', '12:00'], 'after back, the old date and times are prefilled; invalid end is re-asked');
+  assert.equal(booked.length, 1, 'only the final slider confirmation books');
+  assert.equal(booked[0].space.name, 'Part A');
+  assert.deepEqual({ start: booked[0].start, end: booked[0].end }, { start: '11:00', end: '11:30' }, 'second query uses the re-entered time and its actual slider range');
+  assert.match(print.text(), /Error: Start and end must be on a 15-minute boundary\./);
+  assert.match(print.text(), /Back to the room list\. Nothing booked\./);
+});
+
+test('empty results stay interactive: user can retry or exit, and back returns only to prefilled time input', async () => {
+  const queryCalls = [];
+  const booked = [];
+  const print = scriptedPrint();
+  const ask = scriptedAsk(['', 'maybe', 'b', '', '', '', 'q']);
+  const rc = await runInteractiveBook(
+    { date: '2026-12-16', from: '10:00', to: '11:00' },
+    { favorites: [] },
+    {
+      ask, print, now: () => FIXED_NOW,
+      query: async (time) => { queryCalls.push(time); return flowResult(time, []); },
+      runSlider: async () => { throw new Error('empty results must not open the slider'); },
+      book: async (choice) => { booked.push(choice); },
+    },
+  );
+  assert.equal(rc, BOOK_QUIT, 'explicit q asks the menu to exit too; it is not treated as a back or an error');
+  assert.equal(ask.left(), 0);
+  assert.equal(queryCalls.length, 2, 'blank/invalid choices keep the empty page open; b re-enters time and queries again');
+  assert.deepEqual(queryCalls[0], { date: '2026-12-16', from: '10:00', to: '11:00', floor: null });
+  assert.deepEqual(queryCalls[1], queryCalls[0]);
+  assert.deepEqual([ask.calls[3].fallback, ask.calls[4].fallback, ask.calls[5].fallback], ['2026-12-16', '10:00', '11:00']);
+  assert.equal(booked.length, 0);
+  assert.match(print.text(), /No rooms to show\./);
+  assert.equal((print.text().match(/Type b to change time or q to exit\./g) || []).length, 2);
+  assert.equal(ask.calls[6].question.includes('q = exit'), true);
+});
+
+test('back from the first time layer returns to its caller without querying; FULL books immediately while mixed-list PARTIAL is refusal only', async () => {
+  let queryCalls = 0;
+  const print = scriptedPrint();
+  const ask = scriptedAsk(['b']);
+  const rc = await runInteractiveBook({}, { favorites: [] }, {
+    ask, print, now: () => FIXED_NOW,
+    query: async () => { queryCalls += 1; throw new Error('must not query after backing out of time input'); },
+    runSlider: async () => { throw new Error('must not open slider'); },
+    book: async () => { throw new Error('must not book'); },
+  });
+  assert.equal(rc, 0);
+  assert.equal(queryCalls, 0);
+  assert.equal(ask.calls.length, 1);
+  assert.equal(ask.left(), 0);
+
+  const mixed = [space(201, 'Full F', [[540, 780]]), space(202, 'Part P', [[600, 660]]), space(203, 'Near N', [[720, 780]])];
+  const sliderCalls = [];
+  const booked = [];
+  const print2 = scriptedPrint();
+  const ask2 = scriptedAsk(['2', '1']);
+  const rc2 = await runInteractiveBook({ date: '2026-12-16', from: '10:00', to: '12:00' }, { favorites: [] }, {
+    ask: ask2, print: print2, now: () => FIXED_NOW,
+    query: async (time) => flowResult(time, mixed),
+    runSlider: async (ctx) => { sliderCalls.push(ctx); return { action: 'back' }; },
+    book: async (choice) => { booked.push(choice); },
+  });
+  assert.equal(rc2, 0);
+  assert.equal(sliderCalls.length, 0, 'a mixed list still books FULL rows directly; PARTIAL is only for the no-FULL case');
+  assert.equal(booked.length, 1);
+  assert.equal(booked[0].space.name, 'Full F');
+  assert.deepEqual({ start: booked[0].start, end: booked[0].end }, { start: '10:00', end: '12:00' });
+  assert.match(print2.text(), /That room is \[PARTIAL\]\. Pick a \[FULL\] row here, or type b to change your time\./);
+});
+
+class FakeTty extends PassThrough {
+  constructor() { super(); this.isTTY = true; this.isRaw = false; }
+  setRawMode(value) { this.isRaw = value; return this; }
+}
+
+test('terminal slider driver redraws on raw keys, restores the terminal, and returns confirm/back without writing anything', async () => {
+  const room = space(401, 'Driver Room', [[540, 750], [780, 900]]);
+  const input = new FakeTty();
+  let out = '';
+  const output = { write(chunk) { out += String(chunk); return true; } };
+  const pending = runTerminalSlider({ space: room, date: '2026-12-15', request: { start: 600, end: 720 }, nowMinutes: null, input, output });
+  assert.equal(input.isRaw, true, 'raw mode is on while the slider is open');
+  assert.ok(out.includes('\x1b[?25l') && out.includes('Adjust your booking time'));
+  input.emit('keypress', '', { name: 'right' });
+  input.emit('keypress', '\t', { name: 'tab' });
+  input.emit('keypress', '', { name: 'right' });
+  input.emit('keypress', '\r', { name: 'return' });
+  const confirmed = await pending;
+  assert.deepEqual(confirmed, { action: 'confirm', start: 615, end: 735 });
+  assert.equal(input.isRaw, false, 'raw mode is restored after confirmation');
+  assert.ok(out.includes('\x1b[?25h'), 'cursor is shown again');
+  assert.match(out, /start: 10:15\s+end: 12:15/);
+  input.destroy();
+
+  const input2 = new FakeTty();
+  let out2 = '';
+  const output2 = { write(chunk) { out2 += String(chunk); return true; } };
+  const pending2 = runTerminalSlider({ space: room, date: '2026-12-15', request: { start: 600, end: 720 }, nowMinutes: null, input: input2, output: output2 });
+  input2.emit('keypress', 'b', { name: 'b' });
+  assert.deepEqual(await pending2, { action: 'back' });
+  assert.equal(input2.isRaw, false);
+  assert.ok(out2.includes('\x1b[?25h'));
+  input2.destroy();
+
+  const none = await runTerminalSlider({ space: space(402, 'Past only', [[540, 600]]), request: { start: 600, end: 720 }, nowMinutes: 700, input: new FakeTty(), output: { write() { return true; } } });
+  assert.deepEqual(none, { action: 'no-free' });
+});
+
+test('booking engine accepts a 24:00 end and maps it to next-day midnight for the LibCal dropdown', () => {
+  const o = parseBookArgs(['--id', '10999', '--date', '2026-12-15', '--start', '23:00', '--end', '24:00']);
+  assert.equal(o.start, '23:00');
+  assert.equal(o.end, '24:00');
+  assert.equal(bookingEndStamp('2026-12-15', '24:00'), '2026-12-16 00:00:00');
+  assert.equal(bookingEndStamp('2026-12-15', '23:45'), '2026-12-15 23:45:00');
+  assert.throws(() => parseBookArgs(['--id', '1', '--start', '24:00', '--end', '24:00']), /out of range/);
+  assert.throws(() => parseBookArgs(['--id', '1', '--start', '23:00', '--end', '24:15']), /out of range/);
+});
+test('a slider state that reaches midnight formats end as 24:00', () => {
+  const room = space(410, 'Midnight Room', [[1320, 1440]]);
+  let s = createSliderState(room.windows, { start: 1320, end: 1380 });
+  assert.deepEqual({ start: s.start, end: s.end }, { start: 1320, end: 1380 });
+  s = adjustSlider(s, 'tab');
+  for (let i = 0; i < 10; i += 1) s = adjustSlider(s, 'right');
+  assert.deepEqual({ start: s.start, end: s.end }, { start: 1320, end: 1440 });
+  assert.equal(formatClock(s.end), '24:00');
+  const text = renderSlider(s, { space: room, date: '2026-12-15' });
+  assert.ok(text.includes('end: 24:00 [active]'));
+});
+
+test('series is hidden from the CLI and menu while its implementation remains in source; help advertises the new flow', () => {
+  const dir = temp();
+  try {
+    let r = cli(['series'], dir);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Unknown command "series"/);
+    r = cli(['series', '--help'], dir);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Unknown command "series"/);
+    r = cli(['help', 'book'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /only \[PARTIAL\] rooms, entering a row opens the time slider/);
+    assert.match(r.stdout, /cannot be longer than 4 hours/);
+    assert.match(r.stdout, /b also goes back one layer/);
+    assert.ok(!r.stdout.includes('series'));
+    const source = readFileSync(entry, 'utf8');
+    assert.match(source, /async function cmdSeries\(argv\)/);
+    assert.match(source, /async function executePlan\(/);
+    const menu = readFileSync(entry, 'utf8');
+    assert.ok(!/choice === 'series'/.test(menu), 'home router no longer reaches series');
+    assert.ok(!/case 'series':/.test(menu), 'CLI router no longer reaches series');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
