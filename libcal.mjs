@@ -34,15 +34,30 @@ const print = (text = '') => { process.stdout.write(String(text) + '\n'); };
 const printErr = (text) => { process.stderr.write(String(text) + '\n'); };
 
 let activeRl = null;
+let inputClosed = false;
 function getRL() {
+  if (activeRl?.closed) activeRl = null;
   if (!activeRl) activeRl = createInterface({ input, output });
   return activeRl;
 }
 function closeRL() { if (activeRl) { activeRl.close(); activeRl = null; } }
 async function ask(question, fallback = '') {
+  if (inputClosed || input.readableEnded || input.destroyed) { inputClosed = true; return fallback; }
+  const rl = getRL();
   let answer;
-  try { answer = await getRL().question(question); } catch { return fallback; }
-  answer = String(answer).trim();
+  try {
+    answer = await new Promise((resolve) => {
+      let done = false;
+      const finish = (value) => { if (done) return; done = true; rl.removeListener('close', onClose); resolve(value); };
+      const onClose = () => { inputClosed = true; finish(fallback); };
+      rl.once('close', onClose);
+      rl.question(question).then(
+        (value) => { if (!done) { done = true; rl.removeListener('close', onClose); resolve(value); } },
+        () => { inputClosed = true; finish(fallback); },
+      );
+    });
+  } catch { inputClosed = true; return fallback; }
+  answer = String(answer ?? '').trim();
   return answer === '' ? fallback : answer;
 }
 const isInteractive = () => !!process.stdin.isTTY;
@@ -263,6 +278,7 @@ async function readInteractiveTime(defaults, { promptAll = false, askFn, printFn
     for (;;) {
       if (askDate) {
         const ans = await askFn('Date [today/tomorrow/YYYY-MM-DD] (Enter = ' + dateHint + ', b = back): ', dateHint);
+        if (inputClosed) return { back: true };
         if (isBackAnswer(ans)) return { back: true };
         dateRaw = ans;
       }
@@ -273,6 +289,7 @@ async function readInteractiveTime(defaults, { promptAll = false, askFn, printFn
       if (askFrom) {
         const question = fromHint ? 'Start time HH:MM (Enter = ' + fromHint + ', b = back): ' : 'Start time HH:MM (b = back): ';
         const ans = await askFn(question, fromHint);
+        if (inputClosed) return { back: true };
         if (isBackAnswer(ans)) return { back: true };
         fromRaw = ans;
       }
@@ -283,6 +300,7 @@ async function readInteractiveTime(defaults, { promptAll = false, askFn, printFn
       if (askTo) {
         const question = toHint ? 'End time HH:MM (Enter = ' + toHint + ', b = back): ' : 'End time HH:MM (b = back): ';
         const ans = await askFn(question, toHint);
+        if (inputClosed) return { back: true };
         if (isBackAnswer(ans)) return { back: true };
         toRaw = ans;
       }
@@ -325,7 +343,7 @@ export async function runInteractiveBook(o, prefs, deps = {}) {
   for (;;) {
     const prompted = await readInteractiveTime(current, { promptAll: !firstTime, askFn, printFn, nowFn });
     firstTime = false;
-    if (prompted.back) return 0;
+    if (prompted.back) return inputClosed ? BOOK_QUIT : 0;
     const time = prompted.time;
     current = { date: time.date, from: time.from, to: time.to };
     const result = await queryFn(time);
@@ -335,6 +353,7 @@ export async function runInteractiveBook(o, prefs, deps = {}) {
     if (!listed.length) {
       for (;;) {
         const answer = String(await askFn('\nb = change time, q = exit: ', '') ?? '').trim().toLowerCase();
+        if (inputClosed) return BOOK_QUIT;
         if (answer === 'b' || answer === 'back') break;
         if (answer === 'q' || answer === 'quit' || answer === 'exit') return BOOK_QUIT;
         printFn('Type b to change time or q to exit.');
@@ -346,6 +365,7 @@ export async function runInteractiveBook(o, prefs, deps = {}) {
     let backToTime = false;
     for (;;) {
       const raw = String(await askFn('\nRow number to book, f N = favorite, r N = unfavorite, m A B = reorder, b = change time, q = quit: ', '') ?? '').trim();
+      if (inputClosed) return BOOK_QUIT;
       const answer = raw.toLowerCase();
       if (!answer) { printFn('Enter a row number, or f N / r N / m A B / b / q.'); continue; }
       if (answer === 'q' || answer === 'quit' || answer === 'exit') return BOOK_QUIT;
