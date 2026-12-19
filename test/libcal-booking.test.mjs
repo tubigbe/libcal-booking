@@ -339,8 +339,8 @@ test('single CLI entry: help/version/status/setup work offline and use only the 
   const dir = temp();
   try {
     let r = cli(['--version'], dir);
-    assert.equal(r.status, 0); assert.match(r.stdout, /^libcal 1\.2\.1/);
-    assert.equal(VERSION, '1.2.1');
+    assert.equal(r.status, 0); assert.match(r.stdout, /^libcal 1\.3\.0/);
+    assert.equal(VERSION, '1.3.0');
     r = cli(['help'], dir);
     assert.equal(r.status, 0); assert.match(r.stdout, /LibCal quick start/); assert.match(r.stdout, /libcal login/);
     r = cli([], dir);
@@ -731,7 +731,7 @@ test('empty results stay interactive: user can retry or exit, and back returns o
   assert.equal(ask.calls[6].question.includes('q = exit'), true);
 });
 
-test('back from the first time layer returns to its caller without querying; FULL books immediately while mixed-list PARTIAL is refusal only', async () => {
+test('back from the first time layer returns without querying; FULL stays direct and mixed-list PARTIAL opens the slider', async () => {
   let queryCalls = 0;
   const print = scriptedPrint();
   const ask = scriptedAsk(['b']);
@@ -747,6 +747,8 @@ test('back from the first time layer returns to its caller without querying; FUL
   assert.equal(ask.left(), 0);
 
   const mixed = [space(201, 'Full F', [[540, 780]]), space(202, 'Part P', [[600, 660]]), space(203, 'Near N', [[720, 780]])];
+
+  // Mixed list: row 2 is PARTIAL. It opens the slider (not a booking), and Back returns to the same list.
   const sliderCalls = [];
   const booked = [];
   const print2 = scriptedPrint();
@@ -758,11 +760,33 @@ test('back from the first time layer returns to its caller without querying; FUL
     book: async (choice) => { booked.push(choice); },
   });
   assert.equal(rc2, 0);
-  assert.equal(sliderCalls.length, 0, 'a mixed list still books FULL rows directly; PARTIAL is only for the no-FULL case');
-  assert.equal(booked.length, 1);
-  assert.equal(booked[0].space.name, 'Full F');
+  assert.equal(sliderCalls.length, 1, 'a mixed list also lets a PARTIAL row open the slider');
+  assert.equal(sliderCalls[0].space.name, 'Part P');
+  assert.deepEqual(sliderCalls[0].request, { start: 600, end: 720 });
+  assert.equal(booked.length, 1, 'Back from that slider must not book');
+  assert.equal(booked[0].space.name, 'Full F', 'choosing the FULL row still books directly');
   assert.deepEqual({ start: booked[0].start, end: booked[0].end }, { start: '10:00', end: '12:00' });
-  assert.match(print2.text(), /That room is \[PARTIAL\]\. Pick a \[FULL\] row here, or type b to change your time\./);
+  assert.match(print2.text(), /Back to the room list\. Nothing booked\./);
+  assert.ok(!print2.text().includes('That room is [PARTIAL]'));
+
+  // Mixed list: confirming the slider for PARTIAL books only the adjusted range; FULL rows are not auto-booked.
+  const bookedPartial = [];
+  const print3 = scriptedPrint();
+  const ask3 = scriptedAsk(['2']);
+  const rc3 = await runInteractiveBook({ date: '2026-12-16', from: '10:00', to: '12:00' }, { favorites: [] }, {
+    ask: ask3, print: print3, now: () => FIXED_NOW,
+    query: async (time) => flowResult(time, mixed),
+    runSlider: async (ctx) => {
+      let s = createSliderState(ctx.space.windows, ctx.request, { nowMinutes: ctx.nowMinutes });
+      s = adjustSlider(s, 'right');
+      return { action: 'confirm', start: s.start, end: s.end };
+    },
+    book: async (choice) => { bookedPartial.push(choice); },
+  });
+  assert.equal(rc3, 0);
+  assert.equal(bookedPartial.length, 1);
+  assert.equal(bookedPartial[0].space.name, 'Part P');
+  assert.deepEqual({ start: bookedPartial[0].start, end: bookedPartial[0].end }, { start: '10:15', end: '11:00' });
 });
 
 class FakeTty extends PassThrough {
@@ -837,7 +861,7 @@ test('series is hidden from the CLI and menu while its implementation remains in
     assert.match(r.stderr, /Unknown command "series"/);
     r = cli(['help', 'book'], dir);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /only \[PARTIAL\] rooms, entering a row opens the time slider/);
+    assert.match(r.stdout, /any \[PARTIAL\] row opens the time slider instead of booking, whether or not \[FULL\] rows are listed/);
     assert.match(r.stdout, /cannot be longer than 4 hours/);
     assert.match(r.stdout, /b also goes back one layer/);
     assert.ok(!r.stdout.includes('series'));
