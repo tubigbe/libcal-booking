@@ -339,8 +339,8 @@ test('single CLI entry: help/version/status/setup work offline and use only the 
   const dir = temp();
   try {
     let r = cli(['--version'], dir);
-    assert.equal(r.status, 0); assert.match(r.stdout, /^libcal 1\.2\.0/);
-    assert.equal(VERSION, '1.2.0');
+    assert.equal(r.status, 0); assert.match(r.stdout, /^libcal 1\.2\.1/);
+    assert.equal(VERSION, '1.2.1');
     r = cli(['help'], dir);
     assert.equal(r.status, 0); assert.match(r.stdout, /LibCal quick start/); assert.match(r.stdout, /libcal login/);
     r = cli([], dir);
@@ -785,6 +785,7 @@ test('terminal slider driver redraws on raw keys, restores the terminal, and ret
   const confirmed = await pending;
   assert.deepEqual(confirmed, { action: 'confirm', start: 615, end: 735 });
   assert.equal(input.isRaw, false, 'raw mode is restored after confirmation');
+  assert.equal(input.isPaused(), true, 'stdin is paused so a finished session can exit; the next prompt must resume it');
   assert.ok(out.includes('\x1b[?25h'), 'cursor is shown again');
   assert.match(out, /start: 10:15\s+end: 12:15/);
   input.destroy();
@@ -796,6 +797,7 @@ test('terminal slider driver redraws on raw keys, restores the terminal, and ret
   input2.emit('keypress', 'b', { name: 'b' });
   assert.deepEqual(await pending2, { action: 'back' });
   assert.equal(input2.isRaw, false);
+  assert.equal(input2.isPaused(), true, 'after returning to the list, the next ask() layer must resume the paused input');
   assert.ok(out2.includes('\x1b[?25h'));
   input2.destroy();
 
