@@ -21,7 +21,7 @@ import {
   registerRuleTask, changeRuleTask,
 } from './libcal-auto.mjs';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 export const BOOK_QUIT = Symbol('book-quit');
 const CAPACITY_VALUES = { any: 0, '3': 1, '4': 2, '6': 3, '8': 4 };
 const WEEKDAY_LABEL = { sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat' };
@@ -37,7 +37,11 @@ let activeRl = null;
 let inputClosed = false;
 function getRL() {
   if (activeRl?.closed) activeRl = null;
-  if (!activeRl) activeRl = createInterface({ input, output });
+  if (!activeRl) {
+    activeRl = createInterface({ input, output });
+    // The raw time slider pauses stdin on exit; the next prompt layer must explicitly resume it.
+    if (typeof input.resume === 'function') input.resume();
+  }
   return activeRl;
 }
 function closeRL() { if (activeRl) { activeRl.close(); activeRl = null; } }
