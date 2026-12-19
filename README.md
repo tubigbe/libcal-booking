@@ -2,7 +2,7 @@
 
 A small command-line tool for booking study rooms at Newcastle University libraries.
 
-You just type when you want a room. It checks what's free at Philip Robinson by default, puts your favorite rooms at the top when they fit, and books whichever one you pick. If no room fits your whole time, pick one of the partial matches and use a little terminal slider to choose the exact time you actually want. You can also let it run on a timer.
+You just type when you want a room. It checks what's free at Philip Robinson by default, puts your favorite rooms at the top when they fit, and books whichever one you pick. If a room only fits part of your time, pick that partial row and use a little terminal slider to choose the exact time you actually want. You can also let it run on a timer.
 
 ## Install
 
@@ -50,8 +50,8 @@ Pick Book. It asks for a date and a time range. Leave the date blank if you mean
 Then it prints one list of rooms. Each row starts with [FULL] or [PARTIAL].
 
 - If the row is [FULL], type its row number and the script goes ahead and books that room for your whole time range. It re-checks the live site before submitting.
-- If the list has only [PARTIAL] rooms, typing a row number does not book anything yet. It opens the time slider for that one room, where you pick the actual time you want. More on that below.
-- If the list has [FULL] rooms, pick a [FULL] row. A [PARTIAL] row in that same list is still just a suggestion. Go back and change your time if you want one of those instead.
+- If the row is [PARTIAL], typing its row number does not book anything yet. It opens the time slider for that one room, where you pick the actual time you want. More on that below.
+- You can pick a [PARTIAL] row even when the same list also has [FULL] rows. The [FULL] rows simply stay at the top as the direct book-the-whole-range choices. Any [PARTIAL] row opens the slider.
 
 Other little things you can type at the room list:
 
@@ -63,7 +63,7 @@ Other little things you can type at the room list:
 
 #### The partial-room time slider
 
-Suppose nothing covers your full range, so all you see are [PARTIAL] rooms. Pick the room you like. Now the script shows that room's real free time for the whole day and lets you adjust the start and end yourself. Your original request is printed at the top just for reference. You are not stuck inside it.
+A room that only covers part of your time is listed as [PARTIAL]. Pick the room you like by typing its row number. This works whether the list has [FULL] rooms too or only [PARTIAL] ones. Now the script shows that room's real free time for the whole day and lets you adjust the start and end yourself. Your original request is printed at the top just for reference. You are not stuck inside it.
 
 ```text
 Adjust your booking time
@@ -113,7 +113,7 @@ You can also skip the menu and pass things straight in:
 
 Running `.\libcal.cmd book` in a terminal still gives you the interactive list and slider even if you pass the date and times on the command line. `--select N` is the direct shortcut that skips the interactive room prompt: it books row N only when that row is [FULL], and it will refuse a [PARTIAL] row because there is no slider to adjust. For a partial room, run book interactively and pick the row there.
 
-Every row starts with [FULL] or [PARTIAL]. [FULL] covers your whole time range. [PARTIAL] does not cover the whole range, but it still scores above zero. Anything with a score of zero is left out of the list. Scores only decide the order; they are not printed in the list. [PARTIAL] rooms are recommendations for you to adjust on the slider. The script never silently shortens your request; the time that actually gets booked is the one you confirm on the slider. Automatic rules still only book [FULL] rooms.
+Every row starts with [FULL] or [PARTIAL]. [FULL] covers your whole time range. [PARTIAL] does not cover the whole range, but it still scores above zero. Anything with a score of zero is left out of the list. Scores only decide the order; they are not printed in the list. [PARTIAL] rooms are recommendations for you to adjust on the slider, even when the same list also has [FULL] rooms. Choosing a [FULL] row books that room for your whole range directly. Choosing any [PARTIAL] row opens the slider. The script never silently shortens your request; the time that actually gets booked is the one you confirm on the slider. Automatic rules still only book [FULL] rooms.
 
 By default it only looks at Philip Robinson (PR). If you want another library, say so with --location. You can also change the saved default:
 
@@ -233,9 +233,9 @@ Philip Robinson Library | 2026-12-15 | 20:00-22:00
   6 [PARTIAL] Philip Robinson Library | Level 4 SR425 | free 21:00-22:00
 ```
 
-In this list SR425 is only free from 21:00 to 22:00, so it is PARTIAL. Because this list has FULL rooms, you pick a FULL row and book the whole 20:00-22:00. If SR425 were a saved favorite, it would have [FAV] after [FULL] or [PARTIAL], like this: 1 [FULL]    [FAV] Philip Robinson Library | ...
+In this list SR425 is only free from 21:00 to 22:00, so it is PARTIAL. The first five rows are FULL: typing 1-5 books that room for the whole 20:00-22:00 right away. You can also type 6, even though FULL rooms are present, to open the slider for SR425 and pick its real free time. If SR425 were a saved favorite, it would have [FAV] after [FULL] or [PARTIAL], like this: 1 [FULL]    [FAV] Philip Robinson Library | ...
 
-Now imagine no [FULL] row exists. The list only has PARTIAL rooms. You type the row number of the one you like, and the slider opens for that room. You move the handles to the time you actually want and press Enter. For example, the screen above with SR425's two free blocks ends with you booking 10:30-12:45 on that room even though you first asked for 10:00-12:00. The script re-checks that room's live availability and submits only the displayed time.
+Picking any PARTIAL row opens that room's slider. For example, if your request is 10:00-12:00 and the room is free 10:30-13:00 plus 14:00-16:00, you can move the handles inside the first block and end up booking 10:30-12:45. Press Enter to book the time shown. The script re-checks that room's live availability and submits only the displayed time.
 
 When a booking goes through, the official confirmation page shows up and the terminal prints:
 

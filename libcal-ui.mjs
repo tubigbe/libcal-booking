@@ -41,14 +41,15 @@ export function renderHelp(topic = '') {
     '  libcal login [--from-edge] | version | help [topic]',
     '',
     'How to read results:',
-    '  [FULL]     covers your whole time range. Enter its row number to book it.',
-    '  [PARTIAL]  does not cover the whole range, but still has a positive ranking score.',
+    '  [FULL]     covers your whole time range. Enter its row number to book it directly.',
+    '  [PARTIAL]  does not cover the whole range, but still has a positive ranking score. Enter its',
+    '             row number to open the time slider, even when the same list also has [FULL] rows.',
     '  [FAV]      saved favorite. Fitting favorites come first in saved order.',
     '  Scores only decide the order; they are not printed. Rooms with score 0 are hidden.',
     '  The default library is Philip Robinson. Use --location marjorie, walton or all to change it.',
     '',
-    'When only [PARTIAL] rooms are listed:',
-    '  Pick a row to open the time slider for that room. Left/Right moves the active handle by 15 minutes,',
+    'When you pick any [PARTIAL] room:',
+    '  The time slider opens for that room. Left/Right moves the active handle by 15 minutes,',
     '  Tab switches between start and end, Up/Down picks another free block that day, and Enter books.',
     '  One booking stays inside one continuous free block and can be at most 4 hours. Esc or b goes back.',
     '',
@@ -61,7 +62,7 @@ export function renderHelp(topic = '') {
   ].join('\n');
   if (!key) return quick;
   const topics = {
-    book: ['libcal book', '  Interactive: libcal book    then enter date (blank = today) and start/end time.', '  Direct: libcal --date tomorrow --from 10:00 --to 12:00 [--select 2]', '  Entering a [FULL] row books that room for your whole requested time.', '  If the list has only [PARTIAL] rooms, entering a row opens the time slider instead of booking.', '  Slider: Left/Right moves the active handle, Tab switches start/end, Up/Down picks one free block,', '          Enter books the shown time. Each move is 15 minutes. The range must stay inside one free', '          block and cannot be longer than 4 hours. Esc or b returns to the room list without booking.', '  In the room list: f N saves a favorite, r N removes saved favorite N, m A B reorders, b changes', '                   the time, q quits. Empty results stay open: b changes the time, q exits.', '  b also goes back one layer from the date/time prompts. Old values are offered as defaults.', '  --select N books a [FULL] row without another prompt. It never shortens a [PARTIAL] room.', '  --dry-run only tests the flow. --kind, --location and --capacity override defaults for this query only.', '  Default location is PR. Use --location walton or --location pr,marjorie for more.'].join('\n'),
+    book: ['libcal book', '  Interactive: libcal book    then enter date (blank = today) and start/end time.', '  Direct: libcal --date tomorrow --from 10:00 --to 12:00 [--select 2]', '  Entering a [FULL] row books that room for your whole requested time.', '  Entering any [PARTIAL] row opens the time slider instead of booking, whether or not [FULL] rows are listed.', '  Slider: Left/Right moves the active handle, Tab switches start/end, Up/Down picks one free block,', '          Enter books the shown time. Each move is 15 minutes. The range must stay inside one free', '          block and cannot be longer than 4 hours. Esc or b returns to the room list without booking.', '  In the room list: f N saves a favorite, r N removes saved favorite N, m A B reorders, b changes', '                   the time, q quits. Empty results stay open: b changes the time, q exits.', '  b also goes back one layer from the date/time prompts. Old values are offered as defaults.', '  --select N books a [FULL] row without another prompt. It never shortens a [PARTIAL] room.', '  --dry-run only tests the flow. --kind, --location and --capacity override defaults for this query only.', '  Default location is PR. Use --location walton or --location pr,marjorie for more.'].join('\n'),
     login: ['libcal login', '  Opens a script-controlled Edge on the official university sign-in page when needed.', '  Type your password only in the browser. Cookies stay in Edge\'s dedicated profile.', '  --from-edge is an optional shortcut that imports an existing Edge session; close Edge first.'].join('\n'),
     favorites: ['libcal favorites', '  During book results use: f N (save), r N (remove), m FROM TO (reorder).', '  From the shell: libcal favorites remove N | move FROM TO. Indexes start at 1.', '  Identity is location + kind + id; renaming does not lose a favorite.'].join('\n'),
     formula: ['libcal formula', '  Show current weights: libcal formula', '  Set weights in L O P order: libcal formula set 0.7 0.2 0.1', '  Reset to defaults: libcal formula reset', '', '  L = longest continuous free block inside your time range', '  O = total free time inside your time range', '  P = how close other free time is to your range (0 to 1)', '  D = length of your requested time range', '  score = longest*(L/D) + total*(O/D) + near*P', '', '  FULL rooms always come first, regardless of score. Scores only sort the rest.', '  Other rooms with score <= 0 are hidden. Scores are never printed in the room list.', '  Weights must be finite numbers >= 0, and at least one must be above 0.'].join('\n'),

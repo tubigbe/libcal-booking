@@ -21,7 +21,7 @@ import {
   registerRuleTask, changeRuleTask,
 } from './libcal-auto.mjs';
 
-export const VERSION = '1.2.1';
+export const VERSION = '1.3.0';
 export const BOOK_QUIT = Symbol('book-quit');
 const CAPACITY_VALUES = { any: 0, '3': 1, '4': 2, '6': 3, '8': 4 };
 const WEEKDAY_LABEL = { sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat' };
@@ -364,7 +364,6 @@ export async function runInteractiveBook(o, prefs, deps = {}) {
       }
       continue;
     }
-    const onlyPartial = listed.every((row) => !row.full);
     let chosen = null;
     let backToTime = false;
     for (;;) {
@@ -399,10 +398,6 @@ export async function runInteractiveBook(o, prefs, deps = {}) {
       if (row.full) {
         chosen = { space: row.space, date: time.date, start: time.from, end: time.to };
         break;
-      }
-      if (!onlyPartial) {
-        printFn('That room is [PARTIAL]. Pick a [FULL] row here, or type b to change your time.');
-        continue;
       }
       const picked = await sliderFn({
         space: row.space, date: time.date, request: { start: result.req.start, end: result.req.end },
